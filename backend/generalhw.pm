@@ -11,6 +11,9 @@ alternative bare-metal backend or backend::baseclass for the base interface.
 
 =cut
 
+# this backend uses a KVM connector speaking VNC and external tools
+# for serial line and power cycling
+
 package backend::generalhw;
 
 use Mojo::Base 'backend::baseclass', -signatures;

@@ -12,6 +12,7 @@ concrete implementations.
 
 =cut
 
+# this is an abstract class
 package backend::baseclass;
 
 use Mojo::Base -base, -signatures;

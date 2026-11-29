@@ -12,6 +12,12 @@ consoles::virtio_terminal for the target console interfaces being proxied.
 
 =cut
 
+# This is the direct companion to backend::proxy_console_call()
+#
+# "console_proxy" is a proxy object for calls to specific terminal functions
+# like s3270->... or vnc->... or ssh->... from the tests in the main
+# thread.
+
 package backend::console_proxy;
 
 use Mojo::Base -strict, -signatures;

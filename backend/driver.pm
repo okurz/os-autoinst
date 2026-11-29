@@ -13,6 +13,11 @@ concrete implementation.
 
 =cut
 
+# this class is what presents $backend in isotovideo and its code runs
+# in the main process. But its main task is to start a 2nd process and talk to it over
+# a PIPE
+# in that 2nd process runs the actual backend, derived from backend::baseclass
+
 package backend::driver;
 use Mojo::Base -base, -signatures;
 
