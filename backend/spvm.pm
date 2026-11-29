@@ -1,6 +1,17 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::spvm
+
+Backend responsible for controlling IBM PowerVM logical partitions via
+PowerVM NovaLink over SSH using pvmctl. It implements the backend::virt
+interface, managing VM power operations and the novalink-ssh console.
+Instantiated by backend::driver when the BACKEND configuration is set to
+spvm. See sibling backend::pvm_hmc for the equivalent HMC-based PowerVM
+backend.
+
+=cut
+
 package backend::spvm;
 use Mojo::Base 'backend::virt', -signatures;
 
