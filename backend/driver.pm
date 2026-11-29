@@ -2,10 +2,16 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# this class is what presents $backend in isotovideo and its code runs
-# in the main process. But its main task is to start a 2nd process and talk to it over
-# a PIPE
-# in that 2nd process runs the actual backend, derived from backend::baseclass
+=head2 backend::driver
+
+Process manager and IPC bridge that presents the backend interface to
+isotovideo in the main process. It spawns and manages a dedicated child process
+executing a backend derived from backend::baseclass and communicates with it
+over pipes. It is instantiated by OpenQA::Isotovideo::Backend; see
+backend::baseclass for the child process interface and backend::qemu for a
+concrete implementation.
+
+=cut
 
 package backend::driver;
 use Mojo::Base -base, -signatures;
