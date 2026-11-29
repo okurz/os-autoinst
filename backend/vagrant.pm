@@ -1,6 +1,17 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::vagrant
+
+Backend responsible for orchestrating virtual machines through Vagrant
+using VirtualBox or libvirt providers. It implements the backend::virt
+interface by generating a Vagrantfile and controlling VM execution with
+the vagrant CLI. Instantiated by backend::driver when the BACKEND
+configuration is set to vagrant. See sibling backend::qemu for direct
+virtual machine execution without Vagrant orchestration.
+
+=cut
+
 package backend::vagrant;
 
 use Mojo::Base 'backend::virt', -signatures;
