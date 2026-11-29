@@ -1,6 +1,16 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::pvm_hmc
+
+Backend responsible for controlling IBM PowerVM logical partitions via a
+Hardware Management Console (HMC) over SSH. It implements the backend::virt
+interface, providing the powerhmc-ssh console and partition status checks.
+Instantiated by backend::driver when the BACKEND configuration is set to
+pvm_hmc. See sibling backend::spvm for the equivalent NovaLink implementation.
+
+=cut
+
 package backend::pvm_hmc;
 use Mojo::Base 'backend::virt', -signatures;
 
