@@ -2,6 +2,17 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::s390x
+
+Controls IBM System z (s390x) mainframe instances, such as z/VM guests,
+managing terminal communication over 3270 consoles and SSH serial connections.
+It implements the backend::baseclass interface for guest startup, shutdown, and
+socket polling. Instantiated by backend::driver in a child process when the
+BACKEND setting is s390x. See backend::pvm_hmc or backend::svirt for other
+remote hardware and hypervisor backends.
+
+=cut
+
 package backend::s390x;
 use Mojo::Base 'backend::baseclass', -signatures;
 use autodie ':all';
