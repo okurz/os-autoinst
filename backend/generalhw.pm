@@ -1,6 +1,16 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::generalhw
+
+Backend driver for testing physical hardware controlled through external shell
+commands and a VNC KVM switch. It implements the backend::baseclass interface
+to handle power cycling, serial lines, and video capture on bare-metal systems.
+It is instantiated dynamically by backend::driver; see backend::ipmi for an
+alternative bare-metal backend or backend::baseclass for the base interface.
+
+=cut
+
 # this backend uses a KVM connector speaking VNC and external tools
 # for serial line and power cycling
 
