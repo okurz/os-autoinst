@@ -2,11 +2,15 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# This is the direct companion to backend::proxy_console_call()
-#
-# "console_proxy" is a proxy object for calls to specific terminal functions
-# like s3270->... or vnc->... or ssh->... from the tests in the main
-# thread.
+=head2 backend::console_proxy
+
+Proxy object for terminal and console method calls invoked from test scripts.
+It implements a transparent proxy using AUTOLOAD to dispatch method calls
+across IPC to the actual console object running in the backend process.
+Instances are created by testapi.pm; see consoles::console or
+consoles::virtio_terminal for the target console interfaces being proxied.
+
+=cut
 
 package backend::console_proxy;
 
