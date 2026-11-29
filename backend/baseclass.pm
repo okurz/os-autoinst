@@ -2,7 +2,16 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# this is an abstract class
+=head2 backend::baseclass
+
+Abstract base class for os-autoinst execution backends. It defines the interface
+and shared routines for controlling virtual machines or physical hardware and
+managing consoles. Derived backends are instantiated by backend::driver to run
+inside a dedicated worker process; see backend::qemu or backend::null for
+concrete implementations.
+
+=cut
+
 package backend::baseclass;
 
 use Mojo::Base -base, -signatures;
