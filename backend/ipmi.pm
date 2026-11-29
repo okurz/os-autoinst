@@ -2,6 +2,17 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::ipmi
+
+Backend driver for controlling physical hardware through the Intelligent
+Platform Management Interface (IPMI). It implements the backend::baseclass
+interface by invoking ipmitool for power management, host status queries, and
+serial-over-LAN consoles. It is instantiated dynamically by backend::driver;
+see backend::generalhw for an alternative bare-metal backend or
+backend::baseclass for the base interface.
+
+=cut
+
 package backend::ipmi;
 use Mojo::Base 'backend::baseclass', -signatures;
 use autodie ':all';
