@@ -1,6 +1,16 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::null
+
+Provides a dummy no-op backend implementation used primarily for unit testing
+and dry runs without running an actual SUT. It implements the minimal
+backend::baseclass interface with stubbed lifecycle and command methods.
+Instantiated by backend::driver when the BACKEND setting is null. See
+backend::qemu or backend::baseclass for concrete backend implementations.
+
+=cut
+
 package backend::null;
 use Mojo::Base 'backend::baseclass', -signatures;
 

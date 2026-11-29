@@ -2,6 +2,18 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::qemu
+
+Responsible for managing local QEMU and KVM virtual machine instances for the
+SUT, including process execution, hardware configuration, and QMP control. It
+extends backend::virt and implements the backend::baseclass interface for VM
+lifecycle management, snapshots, and console attachments. Instantiated by
+backend::driver in a dedicated child process when the BACKEND setting is qemu.
+See backend::svirt for remote VM control or backend::baseclass for the base
+backend interface.
+
+=cut
+
 package backend::qemu;
 use Mojo::Base 'backend::virt', -signatures;
 use autodie ':all';
