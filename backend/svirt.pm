@@ -2,6 +2,17 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+=head2 backend::svirt
+
+Backend responsible for managing virtual machines on remote hypervisor hosts
+via libvirt and virsh commands over SSH. It implements the backend::virt
+interface and delegates domain interactions to the svirt console.
+Instantiated by backend::driver when the BACKEND configuration is set to
+svirt. See sibling backend::qemu for the corresponding local hypervisor
+backend.
+
+=cut
+
 package backend::svirt;
 use Mojo::Base 'backend::virt', -signatures;
 use Mojo::File qw(path);
