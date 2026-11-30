@@ -28,8 +28,6 @@ from os_autoinst.qemu.builder import QemuBuilder
 # process, QMP, storage and console side effects, then prints the Perl builder's command
 # line NUL-separated for a token-exact comparison.
 PERL_QEMU_ORACLE = r"""
-use strict;
-use warnings;
 use backend::qemu;
 use bmwqemu;
 use distribution;

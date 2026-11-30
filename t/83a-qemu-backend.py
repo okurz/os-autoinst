@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # ruff: file-ignore[undocumented-public-function, undocumented-public-class]
+import tempfile
 from pathlib import Path
 
 import pytest
 from os_autoinst.backend import qemu
 from os_autoinst.backend import qemu as qemu_module
 from os_autoinst.qemu.builder import QemuBuilder
+
+TPM_PATH = str(Path(tempfile.gettempdir()) / "tpmX")
 
 
 @pytest.fixture
@@ -218,20 +221,16 @@ def test_tpm_setup_creates_the_state_directory_and_the_device(tmp_path):
     ("variables", "expected_device", "expected_tpm2"),
     [
         (
-            {"QEMUTPM": "swtpm_state_dir", "ARCH": "ppc64le"},
+            {"QEMUTPM": TPM_PATH, "ARCH": "ppc64le"},
             ["-device", "tpm-spapr,tpmdev=tpm0", "-device", "spapr-vscsi,id=scsi9,reg=0x00002000"],
             True,
         ),
         (
-            {"QEMUTPM": "swtpm_state_dir", "ARCH": "riscv64", "QEMUTPM_VER": "1.2"},
+            {"QEMUTPM": TPM_PATH, "ARCH": "riscv64", "QEMUTPM_VER": "1.2"},
             ["-device", "tpm-tis-device,tpmdev=tpm0"],
             False,
         ),
-        (
-            {"QEMUTPM": "swtpm_state_dir", "QEMUTPM_VER": "not-a-version"},
-            ["-device", "tpm-tis-device,tpmdev=tpm0"],
-            False,
-        ),
+        ({"QEMUTPM": TPM_PATH, "QEMUTPM_VER": "not-a-version"}, ["-device", "tpm-tis-device,tpmdev=tpm0"], False),
     ],
 )
 def test_tpm_setup_selects_the_device_per_architecture(

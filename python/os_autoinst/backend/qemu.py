@@ -14,6 +14,7 @@ import socket
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import tempfile
 import time
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,8 +43,7 @@ OVMF_LOCATIONS = (
 EDID_DEVICES = frozenset({"VGA", "virtio-vga", "virtio-vga-gl", "virtio-gpu-pci", "bochs-display", "virtio-gpu"})
 _LEGACY_VGA_DEVICES = {"virtio": "virtio-vga", "qxl": "qxl-vga", "cirrus": "cirrus-vga", "std": "VGA"}
 _VERSION = re.compile(r"[0-9]+(?:[.][0-9]+)+")
-TPM2_VERSION = 2.0
-TPM_EPSILON = 1e-6
+_TPM2_VERSION = Decimal("2.0")
 SEABIOS_LOCATIONS = ("/usr/share/qemu", "/usr/share/seabios")
 VM_SNAPSHOTS_DIR = "vm-snapshots"
 QEMU_ALLOWED_EXECS = (
@@ -66,7 +66,7 @@ def find_ovmf(locations: Iterable[str] = OVMF_LOCATIONS) -> str | None:
 
 
 def version_key(version: str) -> tuple[int, ...]:
-    """Return comparable key for the dotted version strings QEMU reports."""
+    """Return a comparable key for the dotted version strings QEMU reports."""
     match = _VERSION.search(version)
     if not match:
         return ()
@@ -189,8 +189,8 @@ def tpm_setup(
         return False
     tpm = variables["QEMUTPM"]
     tpm_name = variables.get("WORKER_INSTANCE") if tpm == "instance" else tpm
-    default_prefix = str(Path(tempfile.gettempdir()) / "mytpm")
-    path = Path(f"{variables.get('QEMUTPM_PATH_PREFIX') or default_prefix}{tpm_name}")
+    path_prefix = variables.get("QEMUTPM_PATH_PREFIX") or f"{tempfile.gettempdir()}/mytpm"
+    path = Path(f"{path_prefix}{tpm_name}")
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     socket_path = path / "swtpm-sock"
@@ -223,14 +223,13 @@ def tpm_setup(
 
 def _is_tpm2(version: object) -> bool:
     try:
-        val = float(str(version if version is not None else TPM2_VERSION))
-        return abs(val - TPM2_VERSION) < TPM_EPSILON
-    except ValueError:
+        return Decimal(str(version if version is not None else "2.0")) == _TPM2_VERSION
+    except InvalidOperation:
         return False
 
 
 def parse_qemu_version(output: str) -> str:
-    """Return the version determine_qemu_version logs, empty when QEMU prints none."""
+    """Return the version `determine_qemu_version` logs, empty when QEMU prints none."""
     match = _VERSION.search(output)
     return match.group(0) if match else ""
 
