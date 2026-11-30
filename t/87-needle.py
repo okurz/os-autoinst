@@ -6,14 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
-from os_autoinst import core, needle, vars
+from os_autoinst import core, needle, needle_git, needle_image, vars
 
 
 @pytest.fixture(autouse=True)
 def _reset_needle_state() -> None:
-    needle._needles_dir = None
-    needle._image_cache.clear()
-    needle._image_cache_tick = 0
+    needle.set_needles_dir(None)
+    needle.reset_image_cache()
     needle.cleanuphandler = None
     needle.needles.clear()
     needle.tags.clear()
@@ -91,7 +90,7 @@ def test_checkout_git_refspec_branches(tmp_path: Path, monkeypatch: pytest.Monke
         needle.checkout_git_refspec(needles_folder)
 
     vars.set_var("NEEDLES_GIT_REFSPEC", "good_ref")
-    monkeypatch.setattr(needle.osutils, "run", lambda *args: (0, "output\n"))
+    monkeypatch.setattr(needle_git.osutils, "run", lambda *args: (0, "output\n"))
     needle.checkout_git_refspec(needles_folder)
     vars.set_var("NEEDLES_GIT_REFSPEC", None)
 
@@ -104,7 +103,7 @@ def test_checkout_git_refspec_branches(tmp_path: Path, monkeypatch: pytest.Monke
             return 0, "deadbeef1234\n"
         return 0, ""
 
-    monkeypatch.setattr(needle.osutils, "run", fake_git_run)
+    monkeypatch.setattr(needle_git.osutils, "run", fake_git_run)
     url, ghash = needle.checkout_git_refspec(Path(".git").resolve().parent)
     assert url == "https://example.com/needles.git"
     assert ghash == "deadbeef1234"
@@ -114,7 +113,7 @@ def test_checkout_git_refspec_branches(tmp_path: Path, monkeypatch: pytest.Monke
             return 0, "other_remote\n"
         return 0, "abc\n"
 
-    monkeypatch.setattr(needle.osutils, "run", fake_git_run_no_origin)
+    monkeypatch.setattr(needle_git.osutils, "run", fake_git_run_no_origin)
     url_no_orig, _ = needle.checkout_git_refspec(Path(".git").resolve().parent)
     assert "origin remote not found" in str(url_no_orig)
 
@@ -333,19 +332,20 @@ def test_image_loading_and_caching(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     needle.set_needles_dir(data_dir)
 
     replaced: list[tuple[int, int, int, int]] = []
-    real_replace = needle.replace_image_rect
+    real_replace = needle_image.replace_image_rect
 
     def fake_replace(image: core.Image, x: int, y: int, width: int, height: int) -> None:
         replaced.append((x, y, width, height))
         real_replace(image, x, y, width, height)
 
-    monkeypatch.setattr(needle, "replace_image_rect", fake_replace)
+    monkeypatch.setattr(needle_image, "replace_image_rect", fake_replace)
     n = needle.Needle(str(bootmenu_ref))
     assert n is not None
     img = n.get_image()
     assert img is not None
     assert img.width > 0
     assert replaced == [(100, 60, 195, 100), (75, 115, 100, 100)]
+    assert n._load_image_with_caching() is img
 
     n_fail = needle.Needle(str(data_dir / "bootmenu-fail.ref.json"))
     assert n_fail is not None
