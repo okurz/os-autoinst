@@ -368,8 +368,8 @@ class SvirtBackend(Backend):
         self.scp_get(src, str(dest))
         return {"exported": str(dest)}
 
-    def start_serial_grab(self, name: str | None = None) -> bool:
-        """Start serial console grab via SSH."""
+    def start_serial_grab(self, name: str | None = None) -> bool | None:
+        """Start serial console grab via SSH, returning None when the grab fails."""
         vm = name or self.vmname
         creds = self.get_ssh_credentials("hyperv" if self.is_hyperv else "default")
         ssh, chan = self.start_ssh_serial(**creds)
@@ -389,6 +389,8 @@ class SvirtBackend(Backend):
         if not chan.exec(cmd):
             _code, _name, text = ssh.error()
             log.fctwarn(f"svirt: unable to grab serial console at this point: {text or 'unknown SSH error'}")
+            ssh.blocking(0)
+            return None
         ssh.blocking(0)
         return True
 
@@ -460,6 +462,7 @@ class SvirtBackend(Backend):
         if stderr:
             log.diag(f"[run_ssh_cmd({cmd})] stderr:\n{stderr}")
         log.diag(f"[run_ssh_cmd({cmd})] exit-code: {ret}")
+        chan.close()
         if not keep_open:
             ssh.disconnect()
         return (ret, stdout, stderr) if wantarray else ret
@@ -477,6 +480,7 @@ class SvirtBackend(Backend):
                 continue
             chunk = chan.read(SSH_READ_BUFFER_SIZE)
             if chunk is None:
+                chan.close()
                 msg = f"Time out waiting for data (LIBSSH2_ERROR_TIMEOUT) on '{cmd}'"
                 raise SshConnectionError(msg)
             stdout += chunk
@@ -548,9 +552,10 @@ class _AcceptUnknownHostKeys(paramiko.MissingHostKeyPolicy):
 class SshChannel:
     """SSH channel exposing the Net::SSH2 operations the ported code uses."""
 
-    def __init__(self, channel: paramiko.Channel) -> None:
-        """Wrap one open paramiko channel."""
+    def __init__(self, channel: paramiko.Channel, owner: SshSession | None = None) -> None:
+        """Wrap one open paramiko channel, optionally owned by a session."""
         self._channel = channel
+        self._owner = owner
 
     def blocking(self) -> bool:
         """Return whether reads block."""
@@ -577,10 +582,13 @@ class SshChannel:
         return self._channel.send(data.encode("utf-8"))
 
     def read(self, size: int) -> str | None:
-        """Read up to size bytes, returning None when the read times out."""
+        """Read up to size bytes, returning None on timeout or a dead channel."""
         try:
             data = self._channel.recv(size)
         except TimeoutError:
+            return None
+        except (EOFError, OSError):
+            self.forget()
             return None
         return data.decode("utf-8", errors="replace")
 
@@ -608,9 +616,15 @@ class SshChannel:
         """Close the write direction of the channel."""
         self._channel.shutdown_write()
 
+    def forget(self) -> None:
+        """Drop this channel from its owning session."""
+        if self._owner is not None:
+            self._owner.forget_channel(self)
+
     def close(self) -> None:
-        """Close the channel."""
+        """Close the channel and drop it from its owning session."""
         self._channel.close()
+        self.forget()
 
 
 class SshSession:
@@ -673,10 +687,15 @@ class SshSession:
         if transport is None:
             self._error = (-1, "SSH", "no transport")
             return None
-        channel = SshChannel(transport.open_session())
+        channel = SshChannel(transport.open_session(), owner=self)
         channel.set_timeout(None if self._blocking else 0.0)
         self._channels.append(channel)
         return channel
+
+    def forget_channel(self, channel: SshChannel) -> None:
+        """Forget a closed channel so the session does not retain it."""
+        if channel in self._channels:
+            self._channels.remove(channel)
 
     def blocking(self, val: int) -> None:
         """Switch every channel between blocking and non-blocking reads."""

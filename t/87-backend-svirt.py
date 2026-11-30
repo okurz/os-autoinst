@@ -26,12 +26,15 @@ from os_autoinst.console.ssh_virtsh import SshVirtsh
 
 
 class FakeParamikoChannel:
-    def __init__(self, *, stdout=None, stderr=None, exit_status=0, exec_error=None, read_timeout=False):
+    def __init__(
+        self, *, stdout=None, stderr=None, exit_status=0, exec_error=None, read_timeout=False, read_error=None
+    ):
         self.stdout = list(stdout or [])
         self.stderr = list(stderr or [])
         self.exit_status = exit_status
         self.exec_error = exec_error
         self.read_timeout = read_timeout
+        self.read_error = read_error
         self.timeout = None
         self.command = ""
         self.sent = b""
@@ -61,6 +64,8 @@ class FakeParamikoChannel:
     def recv(self, size):
         if self.stdout:
             return self.stdout.pop(0)
+        if self.read_error is not None:
+            raise self.read_error
         if self.read_timeout:
             raise TimeoutError
         self.eof = True
@@ -353,6 +358,21 @@ def test_ssh_channel_operations():
     rejected = SshChannel(FakeParamikoChannel(exec_error=paramiko.SSHException("refused")))
     assert rejected.exec("false") is False
 
+    session = SshSession("test-host", password="pw")
+    FakeSSHClient.last.transport.channel = FakeParamikoChannel()
+    tracked = session.channel()
+    assert session._channels == [tracked]
+    tracked.close()
+    assert not session._channels
+    tracked.forget()
+    assert not session._channels
+
+    FakeSSHClient.last.transport.channel = FakeParamikoChannel(read_error=OSError("connection reset"))
+    broken = session.channel()
+    assert session._channels == [broken]
+    assert broken.read(16) is None
+    assert not session._channels
+
 
 def _session_with_channel(backend, channel):
     session = SshSession("test-host", password="pw")
@@ -364,11 +384,13 @@ def _session_with_channel(backend, channel):
 def test_ssh_session_command_output_and_returncodes(capsys):
     backend = SvirtBackend(make_vars())
     channel = FakeParamikoChannel(stdout=[b"BLAFAFU"], stderr=[b"warning"], exit_status=0)
-    _session_with_channel(backend, channel)
+    session = _session_with_channel(backend, channel)
 
     assert backend.run_ssh_cmd('echo -n "BLAFAFU"') == 0
     assert channel.command == 'echo -n "BLAFAFU"'
     assert channel.write_closed is True
+    assert channel.closed is True
+    assert not session._channels
     assert channel.timeout == svirt_module.SSH_COMMAND_TIMEOUT_S
     assert FakeSSHClient.last.closed is False
     captured = capsys.readouterr().err
@@ -379,9 +401,11 @@ def test_ssh_session_command_output_and_returncodes(capsys):
     assert backend.run_ssh_cmd("virsh define x", wantarray=True) == (3, "STDOUT", "STDERR")
 
     channel = FakeParamikoChannel(read_timeout=True)
-    _session_with_channel(backend, channel)
+    session = _session_with_channel(backend, channel)
     with pytest.raises(SshConnectionError, match="LIBSSH2_ERROR_TIMEOUT"):
         backend.run_ssh_cmd("sleep forever")
+    assert channel.closed is True
+    assert not session._channels
 
     channel = FakeParamikoChannel(stdout=[b"out"], exit_status=0)
     _session_with_channel(backend, channel)
@@ -408,6 +432,7 @@ def test_ssh_connection_cache_reuses_open_connection(capsys):
     second = backend.new_ssh_connection(keep_open=True)
     assert first is second
     assert FakeSSHClient.last.transport.channel.closed is True
+    assert not first._channels
     assert "Using existing SSH connection" in capsys.readouterr().err
 
     FakeSSHClient.last.transport = None
@@ -421,21 +446,28 @@ def test_ssh_connection_cache_reuses_open_connection(capsys):
 
 def test_start_and_stop_ssh_serial(capsys):
     backend = SvirtBackend(make_vars())
-    channel = FakeParamikoChannel(exec_error=paramiko.SSHException("cannot exec"))
-    session = SshSession("test-host", password="pw")
-    FakeSSHClient.last.transport.channel = channel
-    backend.new_ssh_connection = lambda **_kwargs: session
+    failing_channel = FakeParamikoChannel(exec_error=paramiko.SSHException("cannot exec"))
+    failing_session = SshSession("test-host", password="pw")
+    FakeSSHClient.last.transport.channel = failing_channel
+    backend.new_ssh_connection = lambda **_kwargs: failing_session
 
     ssh, chan = backend.start_ssh_serial()
-    assert ssh is session
-    assert channel.pty_requested is True
+    assert ssh is failing_session
+    assert failing_channel.pty_requested is True
     assert chan.blocking() is False
-    assert backend.start_serial_grab() is True
+    assert backend.start_serial_grab() is None
     assert "unable to grab serial console at this point: unknown SSH error" in capsys.readouterr().err
 
     backend.stop_ssh_serial()
     assert backend._serial_ssh is None
     assert backend._serial_channel is None
+
+    working_channel = FakeParamikoChannel()
+    working_session = SshSession("test-host", password="pw")
+    FakeSSHClient.last.transport.channel = working_channel
+    backend.new_ssh_connection = lambda **_kwargs: working_session
+    assert backend.start_serial_grab("guest") is True
+    assert working_channel.command == "virsh console guest"
 
 
 def test_start_ssh_serial_without_channel():
