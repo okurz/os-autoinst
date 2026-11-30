@@ -18,6 +18,17 @@ use myjsonrpc;
 my $tmpdir = tempdir(CLEANUP => 1);
 my $script = "$Bin/../tools/ipc-replay";
 
+my @child_pids;
+my $sock_path = "$tmpdir/mock_component.sock";
+
+END {
+    for my $p (@child_pids) {
+        kill 'KILL', $p if $p;
+        waitpid $p, 0 if $p;
+    }
+    unlink $sock_path if $sock_path && -e $sock_path;
+}
+
 subtest 'help option' => sub {
     my $out = qx{$^X $script --help 2>&1};
     is $? >> 8, 0, 'ipc-replay --help exits 0';
@@ -75,7 +86,6 @@ subtest 'diff mode' => sub {
 };
 
 subtest 'replay over unix socket' => sub {
-    my $sock_path = "$tmpdir/mock_component.sock";
     my $transcript = "$tmpdir/replay.ndjson";
     my $cjx = Cpanel::JSON::XS->new->utf8;
 
@@ -84,6 +94,7 @@ subtest 'replay over unix socket' => sub {
     print $tfh $cjx->encode({dir => 'recv', msg => {res => 'pong', json_cmd_token => 'tokA'}}) . "\n";
     close $tfh;
 
+    unlink $sock_path if -e $sock_path;
     my $server = IO::Socket::UNIX->new(
         Local => $sock_path,
         Type => SOCK_STREAM,
@@ -94,7 +105,9 @@ subtest 'replay over unix socket' => sub {
     die "fork failed: $!" unless defined $pid;
 
     if ($pid == 0) {
-        my $client = $server->accept();
+        local $SIG{ALRM} = sub { exit 1 };
+        alarm 5;
+        my $client = $server->accept;
         if ($client) {
             $client->autoflush(1);
             my $req = myjsonrpc::read_json($client);
@@ -106,10 +119,13 @@ subtest 'replay over unix socket' => sub {
         exit 0;
     }
 
+    close $server;
+    push @child_pids, $pid;
+
     my $out = qx{$^X $script --socket $sock_path $transcript 2>&1};
     my $rc = $? >> 8;
     waitpid $pid, 0;
-    close $server;
+    @child_pids = grep { $_ != $pid } @child_pids;
     unlink $sock_path;
 
     is $rc, 0, 'replay against mock server exits 0';
