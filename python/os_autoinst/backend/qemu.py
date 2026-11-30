@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING
 from os_autoinst import log, osutils
 from os_autoinst import vars as vars_mod
 from os_autoinst.backend.base import Backend
+from os_autoinst.backend.capture import _fileno
 from os_autoinst.backend.errors import ERR_KEY_EVENT_QUEUE_FULL, BackendError, LegacyConsoleError
 from os_autoinst.qemu.builder import QemuBuilder, is_arm, is_ppc, is_riscv, is_s390x, is_x86
 from os_autoinst.qemu.network import DEFAULT_MAC, network_settings
@@ -970,12 +972,63 @@ class QemuBackend(Backend):
             msg = f"Expected one drive to be exported, not {res}"
             raise RuntimeError(msg)
 
-    def close_pipes(self, *, closeall: bool = False) -> None:
-        """Close QEMU process pipe and QMP socket."""
+    _assert_port_availability = staticmethod(assert_port_availability)
+
+    def read_qemupipe(self) -> int:
+        """Read pending QEMU process output, route it to log, and return byte count."""
+        if self.qemupipe is None:
+            return 0
+        try:
+            chunk = os.read(self.qemupipe, 1000)
+        except OSError:
+            return 0
+        if not chunk:
+            return 0
+        text = chunk.decode("utf-8", errors="replace").rstrip("\n")
+        process_qemu_output(text)
+        return len(chunk)
+
+    def check_socket(self, handle: object, *, write: bool = False) -> bool:
+        """Check readable/writable socket, draining qemupipe if active."""
+        if self.qemupipe is not None and _fileno(handle) == self.qemupipe:
+            if not write and not self.read_qemupipe():
+                self.close_pipes()
+            return True
+        return super().check_socket(handle, write=write)
+
+    def is_shutdown(self, *_args: object) -> int:
+        """Return whether QEMU has reached the shutdown state."""
+        rsp = self.handle_qmp_command({"execute": "query-status"}) or {}
+        ret = rsp.get("return") if isinstance(rsp.get("return"), dict) else {}
+        status = str(ret.get("status") or "unknown")
+        if status != "shutdown":
+            log.diag(f"QEMU status is not 'shutdown', it is '{status}'")
+            return 0
+        return 1
+
+    def stop_qemu(self) -> None:
+        """Terminate the QEMU process, remove fifos, and stop child processes."""
+        self.proc.stop_qemu()
+        delete_virtio_console_fifos(self.variables)
+        self._stop_children_processes()
+
+    def do_stop_vm(self, *_args: object) -> None:
+        """Stop the virtual machine and save QEMU state."""
+        if self.variables.get("QEMU_WAIT_FINISH") and self.proc.qemu_pid() is not None:
+            self.proc.waitpid()
+        self.proc.save_state()
+        self.stop_qemu()
+
+    def close_pipes(self, *, _closeall: bool = False, closeall: bool = False) -> None:
+        """Close QEMU process pipe, QMP socket, and communication pipes."""
         if self.started:
             self.do_stop_vm()
 
         if self.qemupipe is not None:
+            with contextlib.suppress(OSError):
+                flags = fcntl.fcntl(self.qemupipe, fcntl.F_GETFL)
+                fcntl.fcntl(self.qemupipe, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+            self.read_qemupipe()
             self.select_read.remove(self.qemupipe)
             self.select_write.remove(self.qemupipe)
             with contextlib.suppress(OSError):
@@ -986,8 +1039,9 @@ class QemuBackend(Backend):
             self.qmpsocket.close()
             self.qmpsocket = None
 
-        if closeall or not (self.stop_only_qemu or self.expected_shutdown):
-            super().close_pipes(_closeall=closeall)
+        all_pipes = _closeall or closeall
+        if all_pipes or not (self.stop_only_qemu or self.expected_shutdown):
+            super().close_pipes(_closeall=all_pipes)
 
     def _start_child_process(self, cmd: list[str]) -> int:
         """Spawn a managed background child process (e.g. slirpvde)."""

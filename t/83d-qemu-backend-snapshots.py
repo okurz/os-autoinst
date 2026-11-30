@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock]
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -132,7 +131,7 @@ def test_save_snapshot_and_fallback(tmp_path, monkeypatch):
     backend.proc.blockdev_conf.add_snapshot_to_drive = lambda d, s: overlays.pop(0) if overlays else overlay_normal
 
     console_snaps = []
-    backend.save_console_snapshots = lambda name: console_snaps.append(name)
+    backend.save_console_snapshots = console_snaps.append
 
     backend.save_snapshot({"name": "snap1"})
 
@@ -169,7 +168,7 @@ def test_load_snapshot_variants(tmp_path, monkeypatch):
     reenabled = []
     backend_multi.reenable_consoles = lambda: reenabled.append(True)
     loaded_snaps = []
-    backend_multi.load_console_snapshots = lambda name: loaded_snaps.append(name)
+    backend_multi.load_console_snapshots = loaded_snaps.append
 
     backend_multi.load_snapshot({"name": "snap_multi"})
 
