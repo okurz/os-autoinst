@@ -7,7 +7,9 @@ from __future__ import annotations
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
+
+import paramiko
 
 from os_autoinst import log
 from os_autoinst.backend.base import Backend
@@ -16,6 +18,12 @@ from os_autoinst.backend.errors import BackendError
 if TYPE_CHECKING:
     from os_autoinst.console.registry import ConsoleRegistry
 
+DEFAULT_SSH_PORT = 22
+MASKED_ARG_VALUE = "SECRET"
+SSH_CONNECT_RETRY = 5
+SSH_CONNECT_RETRY_INTERVAL = 10
+SSH_COMMAND_TIMEOUT_S = 300
+SSH_READ_BUFFER_SIZE = 4096
 SERIAL_CONSOLE_DEFAULT_PORT = 0
 SERIAL_CONSOLE_DEFAULT_DEVICE = "console"
 SERIAL_TERMINAL_DEFAULT_PORT = 1
@@ -45,7 +53,9 @@ class SvirtBackend(Backend):
         super().__init__(vars_dict, registry=registry)
         self.need_delete_log = False
         self._ssh_credentials: dict[str, dict[str, object]] = {}
-        self._cached_ssh_connections: list[object] = []
+        self._cached_ssh_connections: dict[str, SshSession] = {}
+        self._serial_ssh: SshSession | None = None
+        self._serial_channel: SshChannel | None = None
 
     @property
     def vmm_family(self) -> str:
@@ -314,7 +324,7 @@ class SvirtBackend(Backend):
             server = self.variables.get("VMWARE_HOST", "")
             cmd = f"socat - TCP4:{server}:{p},crnl"
         else:
-            cmd = f"virsh console {name} {d}{p}".strip()
+            cmd = f"virsh console {name} {d}{p}"
 
         cmd_full = f"script -f {log_file} -c '{cmd}; echo \"{marker} $?\"'"
         log.diag(
@@ -348,7 +358,9 @@ class SvirtBackend(Backend):
         ssh = self.new_ssh_connection(**creds)
         dest_path = Path(dest)
         dest_path.parent.mkdir(parents=True, exist_ok=True)
-        ssh.scp_get(src, str(dest_path))
+        if not ssh.scp_get(src, str(dest_path)):
+            msg = "SCP failed"
+            raise BackendError(msg)
         ssh.disconnect()
 
     def do_extract_assets(self, args: dict[str, object]) -> dict[str, object]:
@@ -380,8 +392,8 @@ class SvirtBackend(Backend):
         log.diag("svirt: grabbing serial console")
         ssh.blocking(1)
         if not chan.exec(cmd):
-            err_msg = ssh.error()
-            log.fctwarn(f"svirt: unable to grab serial console at this point: {err_msg}")
+            _code, _name, text = ssh.error()
+            log.fctwarn(f"svirt: unable to grab serial console at this point: {text or 'unknown SSH error'}")
         ssh.blocking(0)
         return True
 
@@ -393,20 +405,87 @@ class SvirtBackend(Backend):
         """Return whether wait_still_screen is required for here-doc inputs."""
         return 1 if self.vmm_family in {"hyperv", "vmware"} else 0
 
-    def new_ssh_connection(self, **kwargs: object) -> object:
-        """Instantiate an SSH connection."""
-        conn = MockSshSession(kwargs)
-        self._cached_ssh_connections.append(conn)
-        return conn
-
     @staticmethod
+    def hide_password(args: dict[str, object]) -> dict[str, object]:
+        """Return connection arguments with the password masked."""
+        hidden = dict(args)
+        if hidden.get("password"):
+            hidden["password"] = MASKED_ARG_VALUE
+        return hidden
+
+    def new_ssh_connection(self, **kwargs: object) -> SshSession:
+        """Return a cached or freshly established SSH connection."""
+        log.diag(f"new_ssh_connection: {self.hide_password(kwargs)}")
+        args = dict(self.get_ssh_credentials())
+        args.update({key: value for key, value in kwargs.items() if value is not None})
+        args.setdefault("username", "root")
+        args.setdefault("port", DEFAULT_SSH_PORT)
+        keep_open = bool(args.pop("keep_open", False))
+        key = ",".join(f"{name}={args[name]}" for name in ("hostname", "username", "port"))
+        if keep_open:
+            cached = self._cached_ssh_connections.get(key)
+            if cached is not None:
+                probe = cached.channel()
+                if probe is not None:
+                    probe.close()
+                    log.diag(f"Using existing SSH connection (key:{key})")
+                    return cached
+                log.diag(f"Closing broken SSH connection (key:{key})")
+                cached.disconnect()
+                del self._cached_ssh_connections[key]
+        session = SshSession(
+            str(args["hostname"]),
+            username=str(args["username"]),
+            password=None if args.get("password") is None else str(args["password"]),
+            port=int(str(args["port"])),
+            use_ssh_agent=bool(args.get("use_ssh_agent")),
+        )
+        if keep_open:
+            self._cached_ssh_connections[key] = session
+        return session
+
     def run_ssh_cmd(
+        self,
         cmd: str,
+        *,
+        wantarray: bool = False,
+        keep_open: bool = True,
+        timeout: float | None = None,
         **kwargs: object,
     ) -> object:
-        """Execute a command over SSH."""
-        log.diag(f"run_ssh_cmd: {cmd}")
-        return [0, "", ""] if kwargs.get("wantarray") else 0
+        """Execute cmd over SSH and return its exit code or code, stdout and stderr."""
+        log.diag(f"run_ssh_cmd: {cmd} {self.hide_password(kwargs)}")
+        ssh, chan = self.run_ssh(cmd, keep_open=keep_open, **kwargs)
+        chan.send_eof()
+        chan.set_timeout(timeout if timeout is not None else SSH_COMMAND_TIMEOUT_S)
+        stdout, stderr = self._read_ssh_output(cmd, chan)
+        ret = chan.exit_status()
+        if stdout:
+            log.diag(f"[run_ssh_cmd({cmd})] stdout:\n{stdout}")
+        if stderr:
+            log.diag(f"[run_ssh_cmd({cmd})] stderr:\n{stderr}")
+        log.diag(f"[run_ssh_cmd({cmd})] exit-code: {ret}")
+        if not keep_open:
+            ssh.disconnect()
+        return (ret, stdout, stderr) if wantarray else ret
+
+    @staticmethod
+    def _read_ssh_output(cmd: str, chan: SshChannel) -> tuple[str, str]:
+        """Read stdout and stderr of a running command until the channel ends."""
+        stdout = ""
+        stderr = ""
+        while not chan.eof():
+            pending = chan.read2()
+            if pending is not None:
+                stdout += pending[0]
+                stderr += pending[1]
+                continue
+            chunk = chan.read(SSH_READ_BUFFER_SIZE)
+            if chunk is None:
+                msg = f"Time out waiting for data (LIBSSH2_ERROR_TIMEOUT) on '{cmd}'"
+                raise SshConnectionError(msg)
+            stdout += chunk
+        return stdout, stderr
 
     def run_ssh(
         self,
@@ -414,79 +493,230 @@ class SvirtBackend(Backend):
         *,
         blocking: bool = True,
         **kwargs: object,
-    ) -> tuple[object, object]:
-        """Execute command returning SSH connection and channel."""
-        log.diag(f"run_ssh: {cmd}")
-        conn = self.new_ssh_connection(**kwargs)
-        chan = MockSshChannel(blocking=blocking)
-        return conn, chan
+    ) -> tuple[SshSession, SshChannel]:
+        """Execute cmd over SSH and return the connection and its channel."""
+        log.diag(f"run_ssh: {cmd} {self.hide_password(kwargs)}")
+        ssh = self.new_ssh_connection(**kwargs)
+        chan = ssh.channel()
+        if chan is None:
+            msg = f'Unable to create SSH channel for executing "{cmd}"'
+            ssh.die_with_error(msg)
+        if not chan.exec(cmd):
+            msg = f'Unable to execute "{cmd}"'
+            ssh.die_with_error(msg)
+        ssh.blocking(blocking)
+        return ssh, chan
 
-    def start_ssh_serial(self, **kwargs: object) -> tuple[object, object]:
-        """Start SSH connection and channel for serial grabbing."""
-        conn = self.new_ssh_connection(**kwargs)
-        chan = MockSshChannel(blocking=False)
-        return conn, chan
+    def start_ssh_serial(self, **kwargs: object) -> tuple[SshSession, SshChannel]:
+        """Open a non-blocking SSH channel for grabbing the serial console."""
+        self.stop_ssh_serial()
+        ssh = self.new_ssh_connection(**kwargs)
+        chan = ssh.channel()
+        if chan is None:
+            ssh.die_with_error("Unable to establish SSH channel for serial console")
+        chan.request_pty()
+        ssh.blocking(0)
+        self._serial_ssh = ssh
+        self._serial_channel = chan
+        return ssh, chan
 
     def stop_ssh_serial(self) -> None:
-        """Close active SSH serial channels."""
-        self.close_ssh_connections()
+        """Close the active SSH serial connection."""
+        ssh = self._serial_ssh
+        if ssh is None:
+            return
+        log.diag("Closing SSH serial connection")
+        ssh.disconnect()
+        self._serial_channel = None
+        self._serial_ssh = None
 
     def close_ssh_connections(self) -> None:
-        """Close cached SSH connections."""
-        for conn in self._cached_ssh_connections:
+        """Close and forget every kept-open SSH connection."""
+        for key, conn in self._cached_ssh_connections.items():
+            log.diag(f"SSH disconnect {key}")
             conn.disconnect()
         self._cached_ssh_connections.clear()
 
 
-class MockSshSession:
-    """Mock session used when no live SSH host is connected."""
-
-    def __init__(self, kwargs: dict[str, object]) -> None:
-        """Initialize mock SSH session."""
-        self.kwargs = kwargs
-        self.disconnected = False
-
-    @staticmethod
-    def blocking(_val: int) -> None:
-        """Set blocking state."""
-
-    def disconnect(self) -> None:
-        """Disconnect session."""
-        self.disconnected = True
-
-    @staticmethod
-    def scp_get(_src: str, dest: str) -> None:
-        """Simulate downloading file."""
-        Path(dest).write_text("mock content", encoding="utf-8")
-
-    @staticmethod
-    def error() -> tuple[int, str, str]:
-        """Return error code."""
-        return (0, "SUCCESS", "ok")
+class SshConnectionError(BackendError):
+    """Raised when an SSH connection or channel cannot be used."""
 
 
-class MockSshChannel:
-    """Mock channel for SSH execution."""
+class _AcceptUnknownHostKeys(paramiko.MissingHostKeyPolicy):
+    """Accept unknown host keys, matching Net::SSH2's behaviour without known-hosts state."""
 
-    def __init__(self, *, blocking: bool = True) -> None:
-        """Initialize mock channel."""
-        self.is_blocking = blocking
+    @override
+    def missing_host_key(self, _client: object, _hostname: str, _key: object) -> None:
+        """Accept the host key instead of raising."""
+
+
+class SshChannel:
+    """SSH channel exposing the Net::SSH2 operations the ported code uses."""
+
+    def __init__(self, channel: paramiko.Channel) -> None:
+        """Wrap one open paramiko channel."""
+        self._channel = channel
 
     def blocking(self) -> bool:
-        """Return blocking state."""
-        return self.is_blocking
+        """Return whether reads block."""
+        return self._channel.gettimeout() is None
 
-    @staticmethod
-    def exec(_cmd: str) -> bool:
-        """Execute command on channel."""
+    def set_timeout(self, timeout: float | None) -> None:
+        """Set the read timeout in seconds, None for blocking reads."""
+        self._channel.settimeout(timeout)
+
+    def request_pty(self) -> None:
+        """Request a pseudo terminal for the next command."""
+        self._channel.get_pty()
+
+    def exec(self, cmd: str) -> bool:
+        """Start cmd, returning whether the request was accepted."""
+        try:
+            self._channel.exec_command(cmd)
+        except (OSError, paramiko.SSHException):
+            return False
         return True
 
-    @staticmethod
-    def read(_size: int) -> str | None:
-        """Read data from channel."""
+    def write(self, data: str) -> int:
+        """Send data and return the number of bytes accepted."""
+        return self._channel.send(data.encode("utf-8"))
+
+    def read(self, size: int) -> str | None:
+        """Read up to size bytes, returning None when the read times out."""
+        try:
+            data = self._channel.recv(size)
+        except TimeoutError:
+            return None
+        return data.decode("utf-8", errors="replace")
+
+    def read2(self) -> tuple[str, str] | None:
+        """Return pending stdout and stderr, or None when nothing is pending."""
+        stdout = ""
+        stderr = ""
+        while self._channel.recv_ready():
+            stdout += self._channel.recv(SSH_READ_BUFFER_SIZE).decode("utf-8", errors="replace")
+        while self._channel.recv_stderr_ready():
+            stderr += self._channel.recv_stderr(SSH_READ_BUFFER_SIZE).decode("utf-8", errors="replace")
+        if stdout or stderr:
+            return stdout, stderr
         return None
 
+    def eof(self) -> bool:
+        """Return whether the remote side closed the channel."""
+        return self._channel.eof
+
+    def exit_status(self) -> int:
+        """Wait for and return the command exit status."""
+        return self._channel.recv_exit_status()
+
+    def send_eof(self) -> None:
+        """Close the write direction of the channel."""
+        self._channel.shutdown_write()
+
+    def close(self) -> None:
+        """Close the channel."""
+        self._channel.close()
+
+
+class SshSession:
+    """SSH connection to a hypervisor host with the Net::SSH2 surface in use."""
+
+    def __init__(
+        self,
+        hostname: str,
+        *,
+        username: str = "root",
+        password: str | None = None,
+        port: int = DEFAULT_SSH_PORT,
+        use_ssh_agent: bool = False,
+    ) -> None:
+        """Connect with a password or the ssh agent, retrying like the Perl backend."""
+        self._client = self._connect(hostname, username, password, port, use_ssh_agent=use_ssh_agent)
+        self._channels: list[SshChannel] = []
+        self._blocking = True
+        self._error: tuple[int, str, str] = (0, "", "")
+
     @staticmethod
-    def write(data: str) -> int:
-        """Write data to channel."""
-        return len(data)
+    def _connect(
+        hostname: str,
+        username: str,
+        password: str | None,
+        port: int,
+        *,
+        use_ssh_agent: bool = False,
+    ) -> paramiko.SSHClient:
+        """Connect and authenticate, retrying while the guest may still be booting."""
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(_AcceptUnknownHostKeys())
+        pretty = f"{username}@{hostname}:{port}"
+        for remaining in range(SSH_CONNECT_RETRY, 0, -1):
+            try:
+                client.connect(
+                    hostname,
+                    port=port,
+                    username=username,
+                    password=password,
+                    timeout=SSH_COMMAND_TIMEOUT_S,
+                    allow_agent=use_ssh_agent,
+                    look_for_keys=use_ssh_agent,
+                )
+            except (OSError, paramiko.SSHException) as err:
+                log.diag(
+                    f"Could not connect to {pretty}: {err}. "
+                    f"Retrying up to {remaining - 1} more times after sleeping {SSH_CONNECT_RETRY_INTERVAL}s"
+                )
+                time.sleep(SSH_CONNECT_RETRY_INTERVAL)
+                continue
+            log.diag(f"SSH connection to {pretty} established")
+            return client
+        msg = f"Error connecting to <{pretty}>"
+        raise SshConnectionError(msg)
+
+    def channel(self) -> SshChannel | None:
+        """Open a new channel, or return None when the transport is gone."""
+        transport = self._client.get_transport()
+        if transport is None:
+            self._error = (-1, "SSH", "no transport")
+            return None
+        channel = SshChannel(transport.open_session())
+        channel.set_timeout(None if self._blocking else 0.0)
+        self._channels.append(channel)
+        return channel
+
+    def blocking(self, val: int) -> None:
+        """Switch every channel between blocking and non-blocking reads."""
+        self._blocking = bool(val)
+        for channel in self._channels:
+            channel.set_timeout(None if self._blocking else 0.0)
+
+    def error(self) -> tuple[int, str, str]:
+        """Return the last error code, name and message like Net::SSH2."""
+        return self._error
+
+    def die_with_error(self, msg: str = "") -> None:
+        """Raise an SSH error with the last error detail appended."""
+        code, _name, text = self._error
+        detail = f"{code} {text}".strip() if code or text else ""
+        error_msg = f"{msg}{detail}"
+        raise SshConnectionError(error_msg)
+
+    def disconnect(self) -> None:
+        """Close the connection."""
+        self._client.close()
+
+    def scp_get(self, src: str, dest: str) -> bool:
+        """Download src to dest over SFTP, returning whether it succeeded."""
+        try:
+            sftp = self._client.open_sftp()
+        except (OSError, paramiko.SSHException) as err:
+            self._error = (-1, "SCP", str(err))
+            return False
+        try:
+            with sftp.open(src, "rb") as remote:
+                Path(dest).write_bytes(remote.read())
+        except (OSError, paramiko.SSHException) as err:
+            self._error = (-1, "SCP", str(err))
+            return False
+        finally:
+            sftp.close()
+        return True
