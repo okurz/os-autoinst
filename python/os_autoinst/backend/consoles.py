@@ -1,0 +1,118 @@
+# Copyright SUSE LLC
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Console selection and forwarding for the backend process."""
+
+
+class ConsoleBackend:
+    """Select consoles and forward input to the current screen."""
+
+    def select_console(self, args: dict[str, object]) -> dict[str, object]:
+        """Select a console and make it the current screen."""
+        name = args["testapi_console"]
+        selected = self.console(name)
+        result = self.console_registry.select(name)
+        if "error" in result:
+            return result
+        self.current_console = selected
+        self.current_screen = selected.screen()
+        self.capture_screenshot()
+        return result
+
+    def reset_consoles(self, _args: dict[str, object] | None = None) -> None:
+        """Reset every non-persistent console."""
+        for name in self.console_registry.names():
+            if self.console_registry.persistent(name):
+                continue
+            self.reset_console({"testapi_console": name})
+
+    def reset_console(self, args: dict[str, object]) -> None:
+        """Reset one console."""
+        self.console(args["testapi_console"]).reset()
+
+    def deactivate_console(self, args: dict[str, object]) -> None:
+        """Deactivate one console and clear it as the current console."""
+        name = args["testapi_console"]
+        console = self.console(name)
+        if self.current_console is console:
+            self.current_console = None
+        console.disable()
+
+    def disable_consoles(self, _args: dict[str, object] | None = None) -> None:
+        """Disable every console."""
+        self.console_registry.disable()
+
+    def reenable_consoles(self, _args: dict[str, object] | None = None) -> None:
+        """Re-enable every console that was active."""
+        self.console_registry.reenable()
+
+    def save_console_snapshots(self, name: str) -> None:
+        """Ask every console with state to save its snapshot."""
+        self.console_registry.save_snapshots(name)
+
+    def load_console_snapshots(self, name: str) -> None:
+        """Ask every console with state to load its snapshot."""
+        self.console_registry.load_snapshots(name)
+
+    def request_screen_update(self, args: dict[str, object] | None = None) -> object:
+        """Request a screen update through the current console."""
+        return self.bouncer("request_screen_update", args)
+
+    def console(self, name: str) -> object:
+        """Return a console from the registry."""
+        return self.console_registry.console(name)
+
+    def bouncer(self, call: str, args: object) -> object:
+        """Forward a call to the current screen."""
+        if self.current_screen is None:
+            return None
+        return getattr(self.current_screen, call)(args)
+
+    def send_key(self, args: dict[str, object]) -> object:
+        """Send a key, holding it for the requested duration if given."""
+        hold_duration = args.get("hold_duration") if isinstance(args, dict) else None
+        if hold_duration:
+            if self.current_screen is None:
+                return None
+            self.hold_key(args)
+            try:
+                self.run_capture_loop(hold_duration)
+            finally:
+                self.release_key(args)
+            return {}
+        return self.bouncer("send_key", args)
+
+    def hold_key(self, args: dict[str, object]) -> object:
+        """Hold a key down."""
+        return self.bouncer("hold_key", args)
+
+    def release_key(self, args: dict[str, object]) -> object:
+        """Release a held key."""
+        return self.bouncer("release_key", args)
+
+    def type_string(self, args: dict[str, object]) -> object:
+        """Type a string."""
+        return self.bouncer("type_string", args)
+
+    def mouse_set(self, args: dict[str, object]) -> object:
+        """Move the mouse."""
+        return self.bouncer("mouse_set", args)
+
+    def mouse_hide(self, args: dict[str, object]) -> object:
+        """Hide the mouse cursor."""
+        return self.bouncer("mouse_hide", args)
+
+    def mouse_button(self, args: dict[str, object]) -> object:
+        """Press a mouse button."""
+        return self.bouncer("mouse_button", args)
+
+    def get_last_mouse_set(self, args: dict[str, object]) -> object:
+        """Return the last mouse position."""
+        return self.bouncer("get_last_mouse_set", args)
+
+    def is_serial_terminal(self, _args: dict[str, object] | None = None) -> dict[str, bool]:
+        """Return whether the current console is a serial terminal."""
+        return {"yesorno": bool(self.current_console.is_serial_terminal())}
+
+    def get_wait_still_screen_on_here_doc_input(self, _args: dict[str, object] | None = None) -> int:  # ruff: ignore[no-self-use]
+        """Return the here-document wait policy."""
+        return 0

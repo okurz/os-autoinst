@@ -206,7 +206,10 @@ package_gates() {
             perl_tests "t/18-backend-qemu.t t/18-qemu.t t/18-qemu-options.t t/29-backend-driver.t t/23-baseclass.t t/32-console_proxy.t" || return 1
             python_coverage t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
                 t/67-python-state.py t/68-python-osutils.py t/test_os_autoinst_skeleton.py \
-                t/80-backend-framework.py t/81-console-registry.py t/82-qemu-builder.py t/83-qemu-proc.py
+                t/80-backend-framework.py t/80a-backend-screenshot.py t/80b-backend-capture.py \
+                t/80c-backend-console-serial.py t/81-console-registry.py t/82-qemu-builder.py \
+                t/82a-qemu-model.py t/82b-qemu-drive.py t/82c-qemu-proc-config.py \
+                t/82d-qemu-proc-images.py t/82e-qemu-qmp.py t/83-qemu-proc.py
             ;;
         s4-qemu)
             package_gates s4f || return 1

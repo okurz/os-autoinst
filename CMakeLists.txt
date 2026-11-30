@@ -14,6 +14,7 @@ set(PERL_FILES
     backend/baseclass.pm
     backend/console_proxy.pm
     backend/driver.pm
+    backend/python_driver.pm
     backend/generalhw.pm
     backend/ipmi.pm
     backend/null.pm
@@ -97,8 +98,13 @@ set(MISC_FILES
 set(PYTHON_FILES
     python/os_autoinst/__init__.py
     python/os_autoinst/backend/__init__.py
+    python/os_autoinst/backend/abstract.py
     python/os_autoinst/backend/base.py
+    python/os_autoinst/backend/capture.py
+    python/os_autoinst/backend/consoles.py
     python/os_autoinst/backend/errors.py
+    python/os_autoinst/backend/screenshot.py
+    python/os_autoinst/backend/serial.py
     python/os_autoinst/console/__init__.py
     python/os_autoinst/console/base.py
     python/os_autoinst/console/registry.py
@@ -116,6 +122,8 @@ set(PYTHON_FILES
     python/os_autoinst/qemu/proc.py
     python/os_autoinst/qemu/qmp.py
     python/os_autoinst/qemu/snapshot.py
+    python/os_autoinst/qemu/state.py
+    python/os_autoinst/qemu/storage.py
     python/os_autoinst/state.py
     python/os_autoinst/vars.py
 )
