@@ -21,13 +21,27 @@ my $script = "$Bin/../tools/ipc-replay";
 my @child_pids;
 my $sock_path = "$tmpdir/mock_component.sock";
 
-END {
+sub reap_children () {
     for my $p (@child_pids) {
         kill 'KILL', $p if $p;
         waitpid $p, 0 if $p;
     }
+    @child_pids = ();
+}
+
+END {
+    reap_children;
     unlink $sock_path if $sock_path && -e $sock_path;
 }
+
+subtest 'reap_children terminates and forgets registered children' => sub {
+    my $pid = open my $fh, '-|', 'sleep', '60' or die "cannot spawn sleeping child: $!";
+    push @child_pids, $pid;
+    reap_children();
+    is_deeply \@child_pids, [], 'registered children are forgotten after reaping';
+    is waitpid($pid, 0), -1, 'reaped child no longer exists';
+    close $fh;
+};
 
 subtest 'help option' => sub {
     my $out = qx{$^X $script --help 2>&1};

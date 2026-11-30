@@ -1,22 +1,33 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Component state primitives."""
+"""Component state serialisation with bmwqemu::serialize_state parity."""
+
+import json
+from pathlib import Path
+
+from os_autoinst import log
+
+STATUS_FILE = "autoinst-status.json"
+ERR_REMOTE_TERMINATED = "myjsonrpc: remote end terminated"
 
 
-class ComponentState:
-    """Represents the execution state of an engine component."""
-
-    def __init__(self, name: str, status: str = "initial") -> None:
-        """Initialize component state."""
-        self.name: str = name
-        self.status: str = status
-        self.details: dict[str, object] = {}
-
-    def update(self, status: str, **kwargs: object) -> None:
-        """Update component status and details."""
-        self.status = status
-        self.details.update(kwargs)
-
-    def is_running(self) -> bool:
-        """Check if component is currently running."""
-        return self.status == "running"
+def serialize_state(
+    component: str,
+    msg: str | None = None,
+    *,
+    error: bool = False,
+    path: Path | str = STATUS_FILE,
+) -> None:
+    """Append one JSON record per call to the autoinst status file."""
+    if msg is not None and error:
+        log.fctwarn(msg)
+    if msg is not None and ERR_REMOTE_TERMINATED in msg:
+        return
+    record: dict[str, object] = {"component": component}
+    if msg is not None:
+        record["msg"] = msg
+    if error:
+        record["error"] = True
+    with Path(path).open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+        handle.flush()

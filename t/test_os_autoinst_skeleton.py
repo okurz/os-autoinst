@@ -1,14 +1,15 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-import io
+import json
 from pathlib import Path
 
 import os_autoinst
+import pytest
+from os_autoinst import log
 from os_autoinst.ipc import decode_message, encode_message
-from os_autoinst.log import format_log_entry, write_log
-from os_autoinst.osutils import ensure_dir, is_executable
-from os_autoinst.state import ComponentState
+from os_autoinst.osutils import find_bin, quote
+from os_autoinst.state import serialize_state
 from os_autoinst.vars import Vars
 
 
@@ -45,35 +46,27 @@ def test_vars_manipulation(tmp_path: Path) -> None:
     assert loaded.to_dict() == v.to_dict()
 
 
-def test_log_formatting() -> None:
-    assert format_log_entry("test message") == "[info] test message"
-    assert format_log_entry("warning", level="warn") == "[warn] warning"
-
-    buf = io.StringIO()
-    write_log(buf, "default message")
-    write_log(buf, "custom message", level="debug")
-    lines = buf.getvalue().splitlines()
-    assert lines == ["[info] default message", "[debug] custom message"]
+def test_log_formatting(capsys: pytest.CaptureFixture[str]) -> None:
+    log.fctinfo("test message", "skeleton")
+    err = capsys.readouterr().err
+    assert "[info] [pid:" in err
+    assert "::: skeleton: test message" in err
 
 
-def test_component_state() -> None:
-    st = ComponentState("backend")
-    assert st.name == "backend"
-    assert st.status == "initial"
-    assert not st.is_running()
-
-    st.update("running", pid=4321, mode="qemu")
-    assert st.status == "running"
-    assert st.is_running()
-    assert st.details == {"pid": 4321, "mode": "qemu"}
+def test_component_state(tmp_path: Path) -> None:
+    status = tmp_path / "autoinst-status.json"
+    serialize_state("backend", path=status)
+    serialize_state("backend", "running", path=status)
+    assert [json.loads(line) for line in status.read_text(encoding="utf-8").splitlines()] == [
+        {"component": "backend"},
+        {"component": "backend", "msg": "running"},
+    ]
 
 
 def test_osutils(tmp_path: Path) -> None:
-    target = tmp_path / "a" / "b"
-    assert not target.exists()
-    created = ensure_dir(target)
-    assert created.is_dir()
-    assert ensure_dir(target).is_dir()
-
-    assert is_executable("/bin/sh")
-    assert not is_executable(tmp_path / "non_existent_file")
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    assert find_bin(tmp_path, "tool") == tool
+    assert find_bin(tmp_path, "absent") is None
+    assert quote("a b") == "'a b'"
