@@ -176,11 +176,7 @@ class SvirtBackend(Backend):
 
     def _is_keep_vm_running(self) -> bool:
         """Return whether VM destruction is disabled."""
-        return bool(
-            self.variables.get("SVIRT_KEEP_VM_RUNNING")
-            or self.variables.get("VIRSH_NO_DESTROY")
-            or self.variables.get("VIRSH_VM_NO_DESTROY")
-        )
+        return bool(self.variables.get("SVIRT_KEEP_VM_RUNNING"))
 
     def do_stop_vm(self, *_args: object) -> dict[str, object]:
         """Stop serial capture, destroy VM unless kept, and retrieve logs."""

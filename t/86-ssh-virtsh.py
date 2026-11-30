@@ -5,7 +5,6 @@
 import pytest
 from os_autoinst.backend.base import Backend
 from os_autoinst.console.ssh_virtsh import (
-    DEFAULT_PROMPT_PATTERN,
     DEFAULT_SERIAL_DEVICE,
     DEFAULT_SERIAL_PORT,
     DEFAULT_SSH_PORT,
@@ -171,7 +170,6 @@ def test_ssh_virtsh_init_and_credentials():
     assert DEFAULT_SSH_PORT == 22
     assert DEFAULT_SERIAL_PORT == 1
     assert DEFAULT_SERIAL_DEVICE == "console"
-    assert DEFAULT_PROMPT_PATTERN
 
     # Missing hostname
     with pytest.raises(SshVirtshError, match="we need a hostname to ssh to"):
@@ -215,50 +213,6 @@ def test_ssh_virtsh_init_and_credentials():
         "username": "root",
         "password": "pw",
     }
-
-
-def test_ssh_virtsh_modes_and_fifos(tmp_path):
-    virtsh = SshVirtsh(
-        "svirt",
-        {"hostname": "vm-host", "mode": "SSH"},
-        variables={"VIRSH_CONSOLE_MODE": "virsh"},
-    )
-    assert virtsh.console_mode == "ssh"
-    assert virtsh.disable_vnc_stalls() == 0
-    assert virtsh.vnc_stalls_disabled is True
-
-    # Default mode from variables
-    virtsh2 = SshVirtsh(
-        "svirt",
-        {"hostname": "vm-host"},
-        variables={"VIRSH_CONSOLE_MODE": "network"},
-    )
-    assert virtsh2.console_mode == "network"
-
-    # Fifos
-    fifo_in, fifo_out = virtsh.create_fifos(tmp_path)
-    assert fifo_in.exists()
-    assert fifo_out.exists()
-    virtsh.cleanup_fifos()
-    assert not fifo_in.exists()
-    assert not fifo_out.exists()
-    # Cleanup twice is safe
-    virtsh.cleanup_fifos()
-
-
-def test_ssh_virtsh_detect_prompt():
-    virtsh = SshVirtsh("svirt", {"hostname": "vm-host"})
-
-    class MockScreen:
-        def read_until(self, pattern, timeout):
-            return {"matched": 1, "pattern": pattern, "timeout": timeout}
-
-    res = virtsh.detect_prompt(MockScreen())
-    assert res["matched"] == 1
-
-    # Screen without read_until
-    res_no_method = virtsh.detect_prompt(object())
-    assert res_no_method == {"matched": 0, "string": ""}
 
 
 def test_ssh_virtsh_xml_helpers():

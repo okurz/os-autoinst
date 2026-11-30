@@ -537,6 +537,17 @@ def test_svirt_backend_stop_vm(monkeypatch, tmp_path):
     assert any("rm -v" in cmd for cmd in cmds)
 
 
+def test_svirt_backend_ignores_invented_no_destroy_variables(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    backend = SvirtBackend(make_vars(VIRSH_NO_DESTROY=1, VIRSH_VM_NO_DESTROY=1))
+    commands = []
+    backend.run_ssh_cmd = lambda cmd, **_kwargs: commands.append(cmd) or 0
+
+    backend.do_stop_vm()
+
+    assert any("destroy openQA-SUT-1" in cmd for cmd in commands)
+
+
 def test_svirt_backend_is_shutdown_and_can_handle():
     backend = SvirtBackend(make_vars())
     backend.run_ssh_cmd = lambda _cmd, **_kwargs: "shut off"

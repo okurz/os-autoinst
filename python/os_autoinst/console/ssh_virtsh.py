@@ -4,10 +4,7 @@
 
 from __future__ import annotations
 
-import os
 import re
-import tempfile
-from pathlib import Path
 from typing import override
 
 from os_autoinst import log
@@ -18,7 +15,6 @@ from os_autoinst.console.ssh_screen import SshScreen
 DEFAULT_SSH_PORT = 22
 DEFAULT_SERIAL_PORT = 1
 DEFAULT_SERIAL_DEVICE = "console"
-DEFAULT_PROMPT_PATTERN = r"[#$]\s*$"
 MIN_CMD_OUTPUT_PARTS = 3
 DOMAIN_ID_PATTERN = re.compile(r"<domain\b[^>]*\bid=['\"]([^'\"]+)['\"]")
 
@@ -134,10 +130,7 @@ class SshVirtsh(Console):
         self.vmm_family = str(vars_dict.get("VIRSH_VMM_FAMILY", "kvm"))
         self.vmm_type = str(vars_dict.get("VIRSH_VMM_TYPE", "hvm"))
         self.vmm_firmware = str(vars_dict.get("VIRSH_VMM_FIRMWARE", "efi"))
-        self.vnc_stalls_disabled = False
         self.ssh_credentials: dict[str, dict[str, object]] = {}
-        self.fifo_in: Path | None = None
-        self.fifo_out: Path | None = None
         self.domainxml: DomainXml | None = None
         self._init_ssh(self.args)
 
@@ -184,51 +177,6 @@ class SshVirtsh(Console):
             msg = f"Unknown ssh credentials domain {dom}"
             raise SshVirtshError(msg)
         return dict(self.ssh_credentials[dom])
-
-    def disable_vnc_stalls(self) -> int:
-        """Disable VNC stalls detection on expected disconnects."""
-        self.vnc_stalls_disabled = True
-        return 0
-
-    @property
-    def console_mode(self) -> str:
-        """Configured VIRSH_CONSOLE mode: ssh, virsh, or network."""
-        mode = self.args.get("mode") or self.variables.get("VIRSH_CONSOLE_MODE", "virsh")
-        return str(mode).lower()
-
-    def create_fifos(self, target_dir: Path | str | None = None) -> tuple[Path, Path]:
-        """Create input and output fifos for virsh console piping."""
-        base_dir = Path(target_dir) if target_dir is not None else Path(tempfile.gettempdir())
-        base_dir.mkdir(parents=True, exist_ok=True)
-        in_path = base_dir / f"{self.name}-in.fifo"
-        out_path = base_dir / f"{self.name}-out.fifo"
-        self.cleanup_fifos()
-        os.mkfifo(in_path)
-        os.mkfifo(out_path)
-        self.fifo_in = in_path
-        self.fifo_out = out_path
-        return in_path, out_path
-
-    def cleanup_fifos(self) -> None:
-        """Remove created fifos if present."""
-        for path in (self.fifo_in, self.fifo_out):
-            if path is not None and path.exists():
-                path.unlink()
-        self.fifo_in = None
-        self.fifo_out = None
-
-    def detect_prompt(
-        self,
-        screen: object,
-        prompt: str | None = None,
-        timeout: float = 30.0,
-    ) -> dict[str, object] | str:
-        """Wait for console prompt detection."""
-        pattern = prompt or str(self.variables.get("VIRSH_CONSOLE_PROMPT", DEFAULT_PROMPT_PATTERN))
-        read_until = getattr(screen, "read_until", None)
-        if callable(read_until):
-            return read_until(pattern, timeout)
-        return {"matched": 0, "string": ""}
 
     def _init_xml(self) -> DomainXml:
         """Initialize domain XML configuration."""
