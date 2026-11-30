@@ -4,10 +4,18 @@
 //! `image_search`: greyscale preparation, the binomial blur, squared-difference
 //! template matching and the C++ similarity mapping.
 //!
-//! The C++ result matrix comes from OpenCV's DFT correlation and is therefore a
-//! `float`; the exact integer squared difference rounded to `f32` is the same
-//! number for every window whose error is below half an `f32` ulp, which is the
-//! region that decides a match.
+//! `matchTemplate(TM_SQDIFF)` in the legacy implementation is a cross-correlation
+//! through a DFT plus a windowed sum of squared intensities, so the result matrix is
+//! `sum(I^2) + sum(T^2) - 2 * sum(I * T)`. This module forms the same matrix from the
+//! same decomposition, with the cross-correlation computed by `rustfft` instead of by
+//! squaring every template position. All three terms are integers far below `2^53`, so
+//! the transform is rounded back to `u64` and the matrix is byte-identical to an exact
+//! squared difference; only the arithmetic path changes, not the numbers.
+
+use std::sync::{Mutex, OnceLock};
+
+use rustfft::num_complex::Complex;
+use rustfft::{Fft, FftPlanner};
 
 use crate::image::{Image, Match, Rect, SearchError, CHANNELS};
 
@@ -17,6 +25,12 @@ const RY: u32 = 9798;
 const GRAY_SHIFT: u32 = 15;
 const MIN_WINDOW: f32 = 10.0;
 const VERY_GOOD: f64 = 0.9;
+
+/// Below this many template-pixel products the direct loop beats a transform, whose
+/// plan setup alone costs more than a few thousand multiply-adds.
+const DIRECT_LIMIT: u64 = 1 << 16;
+
+static PLANNER: OnceLock<Mutex<FftPlanner<f64>>> = OnceLock::new();
 
 /// OpenCV's BGR to grey for 8-bit images: 15-bit coefficients and one rounding.
 pub fn grayscale(image: &Image) -> Vec<u8> {
@@ -86,6 +100,238 @@ pub fn prep(image: &mut Image, roi: Rect) {
     blur(&mut gray, image.width, image.height, prepared);
     image.preped = Some(gray);
     image.prep_roi = Some(prepared);
+}
+
+/// Exact squared difference for every template position inside the scene area.
+///
+/// Regions small enough that the direct loop wins keep it; everything else goes
+/// through the correlation, which turns `O(positions * template)` into
+/// `O(area log area)`.
+#[allow(clippy::too_many_arguments)]
+fn ssd_matrix(
+    scene: &[u8],
+    scene_width: usize,
+    scene_x: usize,
+    scene_y: usize,
+    needle: &[u8],
+    needle_width: usize,
+    needle_x: usize,
+    needle_y: usize,
+    width: usize,
+    height: usize,
+    result_width: usize,
+    result_height: usize,
+) -> Vec<u64> {
+    let positions = result_width as u64 * result_height as u64;
+    if positions * (width as u64 * height as u64) <= DIRECT_LIMIT {
+        return ssd_matrix_direct(
+            scene,
+            scene_width,
+            scene_x,
+            scene_y,
+            needle,
+            needle_width,
+            needle_x,
+            needle_y,
+            width,
+            height,
+            result_width,
+            result_height,
+        );
+    }
+    ssd_matrix_transform(
+        scene,
+        scene_width,
+        scene_x,
+        scene_y,
+        needle,
+        needle_width,
+        needle_x,
+        needle_y,
+        width,
+        height,
+        result_width,
+        result_height,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ssd_matrix_direct(
+    scene: &[u8],
+    scene_width: usize,
+    scene_x: usize,
+    scene_y: usize,
+    needle: &[u8],
+    needle_width: usize,
+    needle_x: usize,
+    needle_y: usize,
+    width: usize,
+    height: usize,
+    result_width: usize,
+    result_height: usize,
+) -> Vec<u64> {
+    let mut matrix = Vec::with_capacity(result_width * result_height);
+    for row in 0..result_height {
+        for col in 0..result_width {
+            matrix.push(squared_difference(
+                scene,
+                scene_width,
+                (scene_x + col) as i64,
+                (scene_y + row) as i64,
+                needle,
+                needle_width,
+                needle_x as i64,
+                needle_y as i64,
+                width as i64,
+                height as i64,
+            ));
+        }
+    }
+    matrix
+}
+
+/// Zero-padded circular cross-correlation, `sum(I^2)` from a sliding column sum and the
+/// constant `sum(T^2)` added back: the `TM_SQDIFF` matrix without the per-position loop.
+#[allow(clippy::too_many_arguments)]
+fn ssd_matrix_transform(
+    scene: &[u8],
+    scene_width: usize,
+    scene_x: usize,
+    scene_y: usize,
+    needle: &[u8],
+    needle_width: usize,
+    needle_x: usize,
+    needle_y: usize,
+    width: usize,
+    height: usize,
+    result_width: usize,
+    result_height: usize,
+) -> Vec<u64> {
+    let area_width = result_width + width - 1;
+    let area_height = result_height + height - 1;
+    // Rounding the transform length up to an even number keeps the top-level length out of
+    // `rustfft`'s prime-size path without padding to the next power of two, which would
+    // quadruple the buffer on a 1050 pixel search area.
+    let columns = area_width.next_multiple_of(2);
+    let rows = area_height.next_multiple_of(2);
+
+    // `FftPlanner` caches its twiddle tables per length but allocates them on first use,
+    // and a search area repeats its length across every needle of a job, so the planner is
+    // shared instead of rebuilt per call.
+    let (forward_columns, forward_rows, inverse_columns, inverse_rows) = {
+        let mut planner = PLANNER
+            .get_or_init(|| Mutex::new(FftPlanner::<f64>::new()))
+            .lock()
+            // a poisoned plan cache holds no invariant that a panic could have broken
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            planner.plan_fft_forward(columns),
+            planner.plan_fft_forward(rows),
+            planner.plan_fft_inverse(columns),
+            planner.plan_fft_inverse(rows),
+        )
+    };
+
+    let mut scene_freq = vec![Complex::new(0.0, 0.0); rows * columns];
+    for y in 0..area_height {
+        let source = (scene_y + y) * scene_width + scene_x;
+        for x in 0..area_width {
+            scene_freq[y * columns + x] = Complex::new(f64::from(scene[source + x]), 0.0);
+        }
+    }
+    let mut needle_freq = vec![Complex::new(0.0, 0.0); rows * columns];
+    let mut needle_energy = 0u64;
+    for y in 0..height {
+        let source = (needle_y + y) * needle_width + needle_x;
+        for x in 0..width {
+            let value = u64::from(needle[source + x]);
+            needle_energy += value * value;
+            needle_freq[y * columns + x] = Complex::new(value as f64, 0.0);
+        }
+    }
+
+    transform_2d(
+        &mut scene_freq,
+        rows,
+        columns,
+        &*forward_columns,
+        &*forward_rows,
+    );
+    transform_2d(
+        &mut needle_freq,
+        rows,
+        columns,
+        &*forward_columns,
+        &*forward_rows,
+    );
+    for (scene, needle) in scene_freq.iter_mut().zip(needle_freq.iter()) {
+        *scene *= needle.conj();
+    }
+    transform_2d(
+        &mut scene_freq,
+        rows,
+        columns,
+        &*inverse_columns,
+        &*inverse_rows,
+    );
+
+    let scale = 1.0 / (rows * columns) as f64;
+    let mut column_sums = vec![0u64; area_width];
+    for y in 0..height {
+        let source = (scene_y + y) * scene_width + scene_x;
+        for x in 0..area_width {
+            let value = u64::from(scene[source + x]);
+            column_sums[x] += value * value;
+        }
+    }
+
+    let mut matrix = Vec::with_capacity(result_width * result_height);
+    for row in 0..result_height {
+        let mut window = 0u64;
+        for sum in &column_sums[..width - 1] {
+            window += sum;
+        }
+        for col in 0..result_width {
+            window += column_sums[col + width - 1];
+            let correlation = scene_freq[row * columns + col].re * scale;
+            let difference = window as f64 + needle_energy as f64 - 2.0 * correlation;
+            matrix.push(difference.round().max(0.0) as u64);
+            window -= column_sums[col];
+        }
+        if row + 1 < result_height {
+            let leaving = (scene_y + row) * scene_width + scene_x;
+            let entering = (scene_y + row + height) * scene_width + scene_x;
+            for x in 0..area_width {
+                let out = u64::from(scene[leaving + x]);
+                let new = u64::from(scene[entering + x]);
+                column_sums[x] = column_sums[x] - out * out + new * new;
+            }
+        }
+    }
+    matrix
+}
+
+/// In-place two-dimensional transform: every row, then every column.
+fn transform_2d(
+    buffer: &mut [Complex<f64>],
+    rows: usize,
+    columns: usize,
+    row_plan: &dyn Fft<f64>,
+    column_plan: &dyn Fft<f64>,
+) {
+    for y in 0..rows {
+        row_plan.process(&mut buffer[y * columns..(y + 1) * columns]);
+    }
+    let mut column = vec![Complex::new(0.0, 0.0); rows];
+    for x in 0..columns {
+        for (y, value) in column.iter_mut().enumerate() {
+            *value = buffer[y * columns + x];
+        }
+        column_plan.process(&mut column);
+        for y in 0..rows {
+            buffer[y * columns + x] = column[y];
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -212,21 +458,24 @@ pub fn search(
     }
 
     let mut minimum = centre + MIN_WINDOW;
+    let matrix = ssd_matrix(
+        prepared,
+        scene.width,
+        area_x as usize,
+        area_y as usize,
+        needle_prepared,
+        needle.width,
+        x as usize,
+        y as usize,
+        width as usize,
+        height as usize,
+        result_width as usize,
+        result_height as usize,
+    );
     let mut candidates: Vec<(i64, i64)> = Vec::new();
     for row in 0..result_height {
         for col in 0..result_width {
-            let value = to_float(squared_difference(
-                prepared,
-                scene.width,
-                area_x + col,
-                area_y + row,
-                needle_prepared,
-                needle.width,
-                x,
-                y,
-                width,
-                height,
-            ));
+            let value = to_float(matrix[(row * result_width + col) as usize]);
             if value > minimum {
                 continue;
             }
@@ -269,4 +518,57 @@ fn distance(origin: (i64, i64), point: (i64, i64)) -> f64 {
     let dx = (origin.0 - point.0) as f64;
     let dy = (origin.1 - point.1) as f64;
     (dx * dx + dy * dy).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn speckle(width: usize, height: usize, salt: usize) -> Vec<u8> {
+        (0..width * height * CHANNELS)
+            .map(|index| ((index * 37 + salt) % 251) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn direct_and_transform_matrices_agree() {
+        let scene = speckle(60, 50, 11);
+        let needle = speckle(20, 20, 97);
+        let direct = ssd_matrix_direct(&scene, 60, 4, 3, &needle, 20, 2, 5, 9, 7, 48, 40);
+        let transform = ssd_matrix_transform(&scene, 60, 4, 3, &needle, 20, 2, 5, 9, 7, 48, 40);
+        assert_eq!(direct.len(), 48 * 40);
+        assert_eq!(direct, transform);
+    }
+
+    #[test]
+    fn transform_matrix_is_exact_at_the_direct_limit() {
+        let scene = speckle(90, 70, 5);
+        let needle = speckle(30, 30, 29);
+        let direct = ssd_matrix_direct(&scene, 90, 6, 4, &needle, 30, 3, 2, 21, 19, 60, 48);
+        let transform = ssd_matrix_transform(&scene, 90, 6, 4, &needle, 30, 3, 2, 21, 19, 60, 48);
+        assert_eq!(direct, transform);
+    }
+
+    #[test]
+    fn a_whole_scene_search_finishes_without_squaring_every_position() {
+        let (width, height) = (600, 400);
+        let pixels = speckle(width, height, 3);
+        let mut scene = Image::from_raw(width, height, pixels.clone());
+        let mut needle = Image::from_raw(width, height, pixels);
+        let hint = (40, 130, 40, 40);
+        let start = std::time::Instant::now();
+        let found = scene
+            .search(
+                &mut needle,
+                Rect::new(hint.0, hint.1, hint.2, hint.3),
+                0,
+            )
+            .unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!((found.x, found.y), (hint.0, hint.1));
+        assert!(
+            elapsed < std::time::Duration::from_secs(4),
+            "whole-scene search took {elapsed:?}, the per-position loop is back"
+        );
+    }
 }
