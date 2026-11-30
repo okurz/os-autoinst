@@ -79,7 +79,7 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         self._wait_still_screen: dict[str, object] | None = None
         self._postponed_cmd_token: str | None = None
         self._encoder_write_offset: dict[int, int] = {}
-        self.console_registry = registry if registry is not None else ConsoleRegistry({})
+        self.console_registry = registry if registry is not None else ConsoleRegistry({}, variables=self.variables)
 
     def handle_command(self, cmd: dict[str, object]) -> object:
         """Dispatch one command mapping by method name."""

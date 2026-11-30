@@ -68,7 +68,9 @@ Target interface version: `OpenQA::Isotovideo::Interface::version` (v60).
     ```sh
     make test-perl-testsuite TESTS="t/01-test_needle.t t/03-testapi.t t/05-distribution.t t/17-basetest.t t/30-mmapi.t"
     ```
-    (In stage S5, native Python test API parity checked via `python3 -m pytest -q python/t/test_testapi.py`.)
+    (In stage S2c, the Rust FFT needle search is checked via
+    `tools/migration-gates s2c` and its 82-check differential corpus. In stage S5,
+    native Python test API parity checked via `python3 -m pytest -q python/t/test_testapi.py`.)
   - Expected Result: `Result: PASS`, exit code 0.
 
 ---
@@ -105,8 +107,11 @@ Target interface version: `OpenQA::Isotovideo::Interface::version` (v60).
     ```sh
     make test-perl-testsuite TESTS="t/18-backend-qemu.t t/29-backend-driver.t"
     ```
-    (In stage S4f and S4-qemu, validated via `python3 -m pytest -q python/t/test_backend_qemu.py`
-    and `tools/migration-gates s4-qemu`.)
+    (In stages S4f and S4-qemu, the Python framework, console registry, QEMU
+    command-line derivation and process plumbing are checked via
+    `tools/migration-gates s4f`, its `t/80*`-`t/83*` suites including
+    `t/83a-qemu-backend.py`, and `tools/migration-gates s4-qemu` for the
+    full-stack slice.)
   - Expected Result: `Result: PASS`, exit code 0.
 
 ---
@@ -123,5 +128,7 @@ Target interface version: `OpenQA::Isotovideo::Interface::version` (v60).
     ```sh
     make test-perl-testsuite TESTS="xt/27-make-update-deps.t" && tools/check-installed-files
     ```
-    (In stage S7, verified via `tools/migration-gates s7`.)
+    (The backend implementation switch is checked by
+    `t/29a-backend-python-driver.t` inside `tools/migration-gates s4f`. In stage S7,
+    verified via `tools/migration-gates s7`.)
   - Expected Result: `Result: PASS`, exit code 0.
