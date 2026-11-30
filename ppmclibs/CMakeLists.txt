@@ -121,19 +121,19 @@ else ()
         message(FATAL_ERROR "Unable to find cargo for OS_AUTOINST_IMPL_TINYCV=rust.")
     endif ()
     set(rust_target_dir "${CMAKE_CURRENT_SOURCE_DIR}/../rust/target")
-    set(rust_core_lib "${rust_target_dir}/debug/libos_autoinst_core.so")
-    add_custom_command(
+    set(rust_core_lib "${rust_target_dir}/release/libos_autoinst_core.so")
+    # cargo decides what to rebuild, so the step runs on every build instead of
+    # mirroring the Rust dependency graph in CMake
+    add_custom_target(rust-image-core ALL
         COMMENT "Building Rust tinycv image core"
-        COMMAND "${CARGO_PATH}" build --offline
+        COMMAND "${CARGO_PATH}" build --release --offline
                 --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/../rust/Cargo.toml"
                 -p os-autoinst-core
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../rust/Cargo.toml"
-        OUTPUT "${rust_core_lib}"
+        BYPRODUCTS "${rust_core_lib}"
     )
-    add_custom_target(rust-image-core ALL DEPENDS "${rust_core_lib}")
     add_dependencies(tinycv rust-image-core)
     target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
-    set_target_properties(tinycv PROPERTIES BUILD_RPATH "${rust_target_dir}/debug;${CMAKE_CURRENT_BINARY_DIR}")
+    set_target_properties(tinycv PROPERTIES BUILD_RPATH "${rust_target_dir}/release;${CMAKE_CURRENT_BINARY_DIR}")
 endif ()
 
 target_include_directories(tinycv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PERL_INCLUDE_DIRECTORY}")

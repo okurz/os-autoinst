@@ -4,6 +4,16 @@
 #include "tinycv_impl.cc"
 #include "tinycv_legacy.h"
 
+#include <cstring>
+#include <exception>
+#include <iostream>
+
+// OpenCV reports failures as C++ exceptions. An exception unwinding into a Rust
+// frame aborts the process, so every shim call that can throw is contained here
+// and reported through its return value instead.
+#define LEGACY_GUARDED(body) \
+    try { body } catch (const std::exception& e) { std::cerr << "legacy shim: " << e.what() << '\n'; } catch (...) { std::cerr << "legacy shim: unknown exception\n"; }
+
 extern "C" {
 
 int legacy_opencv_default_thread_count(void)
@@ -28,22 +38,28 @@ LegacyImage* legacy_image_new(long width, long height)
 
 LegacyImage* legacy_image_read(const char* filename)
 {
-    return reinterpret_cast<LegacyImage*>(image_read(filename));
+    LEGACY_GUARDED(return reinterpret_cast<LegacyImage*>(image_read(filename));)
+    return nullptr;
 }
 
 bool legacy_image_write(const LegacyImage* s, const char* filename)
 {
-    return image_write(reinterpret_cast<const Image*>(s), filename);
+    LEGACY_GUARDED(return image_write(reinterpret_cast<const Image*>(s), filename);)
+    return false;
 }
 
 LegacyImage* legacy_image_from_ppm(const unsigned char* data, size_t len)
 {
-    return reinterpret_cast<LegacyImage*>(image_from_ppm(data, len));
+    LEGACY_GUARDED(return reinterpret_cast<LegacyImage*>(image_from_ppm(data, len));)
+    return nullptr;
 }
 
 const unsigned char* legacy_image_ppm_bytes(LegacyImage* s, size_t* out_len)
 {
-    std::vector<unsigned char>* vec = image_ppm(reinterpret_cast<Image*>(s));
+    std::vector<unsigned char>* vec = nullptr;
+    LEGACY_GUARDED(vec = image_ppm(reinterpret_cast<Image*>(s));)
+    if (!vec)
+        return nullptr;
     if (!vec) {
         *out_len = 0;
         return nullptr;
@@ -57,9 +73,10 @@ void legacy_image_search(LegacyImage* s, LegacyImage* needle,
                          double* similarity, int* out_x, int* out_y, size_t* out_count)
 {
     double sim = 0.0;
-    std::vector<int> res = image_search(reinterpret_cast<Image*>(s),
-                                        reinterpret_cast<Image*>(needle),
-                                        x, y, width, height, margin, sim);
+    std::vector<int> res;
+    LEGACY_GUARDED(res = image_search(reinterpret_cast<Image*>(s),
+                           reinterpret_cast<Image*>(needle),
+                           x, y, width, height, margin, sim);)
     *similarity = sim;
     *out_count = res.size();
     if (res.size() >= 2) {
@@ -73,7 +90,8 @@ void legacy_image_search(LegacyImage* s, LegacyImage* needle,
 
 LegacyImage* legacy_image_copy(LegacyImage* s)
 {
-    return reinterpret_cast<LegacyImage*>(image_copy(reinterpret_cast<Image*>(s)));
+    LEGACY_GUARDED(return reinterpret_cast<LegacyImage*>(image_copy(reinterpret_cast<Image*>(s)));)
+    return nullptr;
 }
 
 long legacy_image_xres(LegacyImage* s)
@@ -93,7 +111,8 @@ void legacy_image_replacerect(LegacyImage* s, long x, long y, long width, long h
 
 LegacyImage* legacy_image_copyrect(LegacyImage* s, long x, long y, long width, long height)
 {
-    return reinterpret_cast<LegacyImage*>(image_copyrect(reinterpret_cast<Image*>(s), x, y, width, height));
+    LEGACY_GUARDED(return reinterpret_cast<LegacyImage*>(image_copyrect(reinterpret_cast<Image*>(s), x, y, width, height));)
+    return nullptr;
 }
 
 void legacy_image_threshold(LegacyImage* s, int level)
@@ -137,17 +156,20 @@ bool legacy_image_differ(LegacyImage* a, LegacyImage* b, unsigned char maxdiff)
 
 LegacyImage* legacy_image_scale(LegacyImage* a, int width, int height)
 {
-    return reinterpret_cast<LegacyImage*>(image_scale(reinterpret_cast<Image*>(a), width, height));
+    LEGACY_GUARDED(return reinterpret_cast<LegacyImage*>(image_scale(reinterpret_cast<Image*>(a), width, height));)
+    return nullptr;
 }
 
 double legacy_image_similarity(LegacyImage* a, LegacyImage* b)
 {
-    return image_similarity(reinterpret_cast<Image*>(a), reinterpret_cast<Image*>(b));
+    LEGACY_GUARDED(return image_similarity(reinterpret_cast<Image*>(a), reinterpret_cast<Image*>(b));)
+    return 0.0;
 }
 
 LegacyImage* legacy_image_absdiff(LegacyImage* a, LegacyImage* b)
 {
-    return reinterpret_cast<LegacyImage*>(image_absdiff(reinterpret_cast<Image*>(a), reinterpret_cast<Image*>(b)));
+    LEGACY_GUARDED(return reinterpret_cast<LegacyImage*>(image_absdiff(reinterpret_cast<Image*>(a), reinterpret_cast<Image*>(b)));)
+    return nullptr;
 }
 
 LegacyVNCInfo* legacy_image_vncinfo(bool do_endian_conversion,
@@ -222,7 +244,7 @@ void legacy_image_map_raw_data_uyvy(LegacyImage* a, const unsigned char* data)
 
 void legacy_image_blend_image(LegacyImage* a, LegacyImage* s, long x, long y)
 {
-    image_blend_image(reinterpret_cast<Image*>(a), reinterpret_cast<Image*>(s), x, y);
+    LEGACY_GUARDED(image_blend_image(reinterpret_cast<Image*>(a), reinterpret_cast<Image*>(s), x, y);)
 }
 
 const unsigned char* legacy_image_raw_pixels(LegacyImage* s, long* width, long* height, size_t* total_bytes)
@@ -231,7 +253,36 @@ const unsigned char* legacy_image_raw_pixels(LegacyImage* s, long* width, long* 
     *width = img_s->img.cols;
     *height = img_s->img.rows;
     *total_bytes = static_cast<size_t>(img_s->img.cols) * static_cast<size_t>(img_s->img.rows) * 3;
-    return img_s->img.data;
+    // decoded images are not necessarily continuous: copy row by row in that case
+    if (!img_s->img.data) {
+        // an empty image still needs a valid, non-null pointer for a zero-length view
+        static const unsigned char empty_pixel = 0;
+        return &empty_pixel;
+    }
+    if (img_s->img.isContinuous())
+        return img_s->img.data;
+    static thread_local std::vector<unsigned char> row_buffer;
+    row_buffer.resize(*total_bytes);
+    const size_t row_bytes = static_cast<size_t>(img_s->img.cols) * 3;
+    for (long y = 0; y < img_s->img.rows; ++y)
+        memcpy(row_buffer.data() + y * row_bytes, img_s->img.ptr(y), row_bytes);
+    return row_buffer.data();
 }
+
+void legacy_image_set_raw(LegacyImage* s, const unsigned char* data, size_t len)
+{
+    auto img_s = reinterpret_cast<Image*>(s);
+    const size_t row_bytes = static_cast<size_t>(img_s->img.cols) * 3;
+    const size_t expected = row_bytes * static_cast<size_t>(img_s->img.rows);
+    if (len < expected)
+        return;
+    if (img_s->img.isContinuous()) {
+        memcpy(img_s->img.data, data, expected);
+        return;
+    }
+    for (long y = 0; y < img_s->img.rows; ++y)
+        memcpy(img_s->img.ptr(y), data + y * row_bytes, row_bytes);
+}
+
 
 } // extern "C"

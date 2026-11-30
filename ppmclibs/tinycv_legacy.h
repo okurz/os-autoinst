@@ -69,6 +69,7 @@ LEGACY_API void legacy_image_map_raw_data_uyvy(LegacyImage* a, const unsigned ch
 LEGACY_API void legacy_image_blend_image(LegacyImage* a, LegacyImage* s, long x, long y);
 
 LEGACY_API const unsigned char* legacy_image_raw_pixels(LegacyImage* s, long* width, long* height, size_t* total_bytes);
+LEGACY_API void legacy_image_set_raw(LegacyImage* s, const unsigned char* data, size_t len);
 
 #ifdef __cplusplus
 }

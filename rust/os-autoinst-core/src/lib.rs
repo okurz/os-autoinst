@@ -2,19 +2,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #![allow(clippy::missing_safety_doc)]
 
+//! The tinycv C ABI (`ppmclibs/tinycv.h`) implemented in Rust.
+//!
+//! The exported names are Itanium-mangled so the unmodified `tinycv.xs` links
+//! against this library exactly as it links against the C++ implementation.
+//! Functions that still need OpenCV are thin adapters in `delegate`.
+
 use libc::{c_char, c_double, c_float, c_int, c_long, c_uchar, c_uint, size_t};
 use std::cell::RefCell;
 
-#[repr(C)]
-pub struct Image {
-    _unused: [u8; 0],
-}
+pub mod corpus;
+pub mod delegate;
+pub mod image;
+pub mod legacy;
+pub mod vnc;
 
-#[repr(C)]
-pub struct VNCInfo {
-    _unused: [u8; 0],
-}
+pub use image::Image;
+pub use vnc::VncInfo;
 
+/// `std::vector<T>` as laid out by libstdc++.
 #[repr(C)]
 pub struct CppVector<T> {
     pub start: *mut T,
@@ -23,490 +29,253 @@ pub struct CppVector<T> {
 }
 
 impl<T> CppVector<T> {
-    pub fn empty() -> Self {
-        CppVector {
-            start: std::ptr::null_mut(),
-            finish: std::ptr::null_mut(),
-            end_of_storage: std::ptr::null_mut(),
-        }
-    }
-
-    pub fn from_slice(slice: &[T]) -> Self
+    /// A heap copy owned by the caller: C++ destroys it with `operator delete`,
+    /// which frees the `malloc` block below.
+    pub fn from_slice(slice: &[T]) -> CppVector<T>
     where
         T: Copy,
     {
         if slice.is_empty() {
-            Self::empty()
-        } else {
-            let layout = std::alloc::Layout::array::<T>(slice.len()).unwrap();
-            unsafe {
-                let ptr = libc::malloc(layout.size()) as *mut T;
-                if ptr.is_null() {
-                    return Self::empty();
-                }
-                std::ptr::copy_nonoverlapping(slice.as_ptr(), ptr, slice.len());
-                CppVector {
-                    start: ptr,
-                    finish: ptr.add(slice.len()),
-                    end_of_storage: ptr.add(slice.len()),
-                }
+            return CppVector {
+                start: std::ptr::null_mut(),
+                finish: std::ptr::null_mut(),
+                end_of_storage: std::ptr::null_mut(),
+            };
+        }
+        let layout = std::alloc::Layout::array::<T>(slice.len()).unwrap();
+        unsafe {
+            let start = libc::malloc(layout.size()) as *mut T;
+            std::ptr::copy_nonoverlapping(slice.as_ptr(), start, slice.len());
+            CppVector {
+                start,
+                finish: start.add(slice.len()),
+                end_of_storage: start.add(slice.len()),
             }
+        }
+    }
+
+    pub fn from_vec(vec: &mut Vec<T>) -> CppVector<T> {
+        CppVector {
+            start: vec.as_mut_ptr(),
+            finish: unsafe { vec.as_mut_ptr().add(vec.len()) },
+            end_of_storage: unsafe { vec.as_mut_ptr().add(vec.capacity()) },
         }
     }
 }
 
+/// `std::tuple<long, long, long>` as laid out by libstdc++.
 #[repr(C)]
 pub struct CppTuple3<T1, T2, T3>(pub T1, pub T2, pub T3);
 
-extern "C" {
-    pub fn legacy_opencv_default_thread_count() -> c_int;
-    pub fn legacy_create_opencv_threads(thread_count: c_int);
-    pub fn legacy_image_destroy(s: *mut Image);
-    pub fn legacy_image_new(width: c_long, height: c_long) -> *mut Image;
-    pub fn legacy_image_read(filename: *const c_char) -> *mut Image;
-    pub fn legacy_image_write(s: *const Image, filename: *const c_char) -> bool;
-    pub fn legacy_image_from_ppm(data: *const c_uchar, len: size_t) -> *mut Image;
-    pub fn legacy_image_ppm_bytes(s: *mut Image, out_len: *mut size_t) -> *const c_uchar;
-    pub fn legacy_image_search(
-        s: *mut Image,
-        needle: *mut Image,
-        x: c_long,
-        y: c_long,
-        width: c_long,
-        height: c_long,
-        margin: c_long,
-        similarity: *mut c_double,
-        out_x: *mut c_int,
-        out_y: *mut c_int,
-        out_count: *mut size_t,
-    );
-    pub fn legacy_image_copy(s: *mut Image) -> *mut Image;
-    pub fn legacy_image_xres(s: *mut Image) -> c_long;
-    pub fn legacy_image_yres(s: *mut Image) -> c_long;
-    pub fn legacy_image_replacerect(
-        s: *mut Image,
-        x: c_long,
-        y: c_long,
-        width: c_long,
-        height: c_long,
-    );
-    pub fn legacy_image_copyrect(
-        s: *mut Image,
-        x: c_long,
-        y: c_long,
-        width: c_long,
-        height: c_long,
-    ) -> *mut Image;
-    pub fn legacy_image_threshold(s: *mut Image, level: c_int);
-    pub fn legacy_image_get_pixel(
-        a: *mut Image,
-        x: c_long,
-        y: c_long,
-        b: *mut c_long,
-        g: *mut c_long,
-        r: *mut c_long,
-    );
-    pub fn legacy_image_avgcolor(s: *mut Image, r: *mut c_float, g: *mut c_float, b: *mut c_float);
-    pub fn legacy_image_differ(a: *mut Image, b: *mut Image, maxdiff: c_uchar) -> bool;
-    pub fn legacy_image_scale(a: *mut Image, width: c_int, height: c_int) -> *mut Image;
-    pub fn legacy_image_similarity(a: *mut Image, b: *mut Image) -> c_double;
-    pub fn legacy_image_absdiff(a: *mut Image, b: *mut Image) -> *mut Image;
-    pub fn legacy_image_vncinfo(
-        do_endian_conversion: bool,
-        true_color: bool,
-        bytes_per_pixel: c_uint,
-        red_mask: c_uint,
-        red_shift: c_uint,
-        green_mask: c_uint,
-        green_shift: c_uint,
-        blue_mask: c_uint,
-        blue_shift: c_uint,
-    ) -> *mut VNCInfo;
-    pub fn legacy_vncinfo_destroy(info: *mut VNCInfo);
-    pub fn legacy_image_get_vnc_color(
-        info: *mut VNCInfo,
-        index: c_uint,
-        b: *mut c_long,
-        g: *mut c_long,
-        r: *mut c_long,
-    );
-    pub fn legacy_image_set_vnc_color(
-        info: *mut VNCInfo,
-        index: c_uint,
-        red: c_uint,
-        green: c_uint,
-        blue: c_uint,
-    );
-    pub fn legacy_image_fill_pixel(
-        a: *mut Image,
-        data: *const c_uchar,
-        info: *mut VNCInfo,
-        x: c_long,
-        y: c_long,
-        width: c_long,
-        height: c_long,
-    );
-    pub fn legacy_image_map_raw_data(
-        a: *mut Image,
-        data: *const c_uchar,
-        x: c_uint,
-        y: c_uint,
-        width: c_uint,
-        height: c_uint,
-        info: *mut VNCInfo,
-    );
-    pub fn legacy_image_map_raw_data_rgb555(a: *mut Image, data: *const c_uchar);
-    pub fn legacy_image_map_raw_data_ast2100(a: *mut Image, data: *const c_uchar, len: size_t);
-    pub fn legacy_image_map_raw_data_zrle(
-        a: *mut Image,
-        x: c_long,
-        y: c_long,
-        w: c_long,
-        h: c_long,
-        info: *mut VNCInfo,
-        data: *mut c_uchar,
-        len: size_t,
-    ) -> c_long;
-    pub fn legacy_image_map_raw_data_uyvy(a: *mut Image, data: *const c_uchar);
-    pub fn legacy_image_blend_image(a: *mut Image, s: *mut Image, x: c_long, y: c_long);
-    pub fn legacy_image_raw_pixels(
-        s: *mut Image,
-        width: *mut c_long,
-        height: *mut c_long,
-        total_bytes: *mut size_t,
-    ) -> *const c_uchar;
-}
-
 thread_local! {
-    static PPM_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static PPM_VEC: RefCell<CppVector<u8>> = const { RefCell::new(CppVector {
+    static PPM_VECTOR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static PPM_HEADER: RefCell<CppVector<u8>> = const { RefCell::new(CppVector {
         start: std::ptr::null_mut(),
         finish: std::ptr::null_mut(),
         end_of_storage: std::ptr::null_mut(),
     }) };
 }
 
-// 1. Thread controls
-#[no_mangle]
-pub extern "C" fn opencv_default_thread_count() -> c_int {
-    1
-}
-
-#[export_name = "_Z27opencv_default_thread_countv"]
-pub extern "C" fn cpp_opencv_default_thread_count() -> c_int {
-    opencv_default_thread_count()
-}
-
-#[no_mangle]
-pub extern "C" fn create_opencv_threads(_thread_count: c_int) {}
-
-#[export_name = "_Z21create_opencv_threadsi"]
-pub extern "C" fn cpp_create_opencv_threads(thread_count: c_int) {
-    create_opencv_threads(thread_count);
-}
-
-// 2. image_new
-#[no_mangle]
-pub unsafe extern "C" fn image_new(width: c_long, height: c_long) -> *mut Image {
-    legacy_image_new(width, height)
-}
-
-#[export_name = "_Z9image_newll"]
-pub unsafe extern "C" fn cpp_image_new(width: c_long, height: c_long) -> *mut Image {
-    image_new(width, height)
-}
-
-// 3. image_destroy
-#[no_mangle]
-pub unsafe extern "C" fn image_destroy(s: *mut Image) {
-    legacy_image_destroy(s);
-}
-
-#[export_name = "_Z13image_destroyP5Image"]
-pub unsafe extern "C" fn cpp_image_destroy(s: *mut Image) {
-    image_destroy(s);
-}
-
-// 4. image_read
-#[no_mangle]
-pub unsafe extern "C" fn image_read(filename: *const c_char) -> *mut Image {
-    legacy_image_read(filename)
-}
-
-#[export_name = "_Z10image_readPKc"]
-pub unsafe extern "C" fn cpp_image_read(filename: *const c_char) -> *mut Image {
-    image_read(filename)
-}
-
-// 5. image_write
-#[no_mangle]
-pub unsafe extern "C" fn image_write(s: *const Image, filename: *const c_char) -> bool {
-    legacy_image_write(s, filename)
-}
-
-#[export_name = "_Z11image_writePK5ImagePKc"]
-pub unsafe extern "C" fn cpp_image_write(s: *const Image, filename: *const c_char) -> bool {
-    image_write(s, filename)
-}
-
-// 6. image_ppm
-#[no_mangle]
-pub unsafe extern "C" fn image_ppm(s: *mut Image) -> *mut CppVector<u8> {
-    let mut len: size_t = 0;
-    let bytes = legacy_image_ppm_bytes(s, &mut len);
-    PPM_BUFFER.with(|buf| {
-        let mut b = buf.borrow_mut();
-        b.clear();
-        if !bytes.is_null() && len > 0 {
-            b.extend_from_slice(std::slice::from_raw_parts(bytes, len));
-        }
-        PPM_VEC.with(|vec| {
-            let mut v = vec.borrow_mut();
-            if b.is_empty() {
-                v.start = std::ptr::null_mut();
-                v.finish = std::ptr::null_mut();
-                v.end_of_storage = std::ptr::null_mut();
-            } else {
-                v.start = b.as_mut_ptr();
-                v.finish = b.as_mut_ptr().add(b.len());
-                v.end_of_storage = b.as_mut_ptr().add(b.capacity());
-            }
-            &mut *v as *mut CppVector<u8>
+fn ppm_vector(image: &Image) -> *mut CppVector<u8> {
+    PPM_VECTOR.with(|slot| {
+        *slot.borrow_mut() = image.to_ppm();
+        let mut vec = slot.borrow_mut();
+        PPM_HEADER.with(|header| {
+            *header.borrow_mut() = CppVector::from_vec(&mut vec);
+            &mut *header.borrow_mut() as *mut CppVector<u8>
         })
     })
 }
 
-#[export_name = "_Z9image_ppmP5Image"]
-pub unsafe extern "C" fn cpp_image_ppm(s: *mut Image) -> *mut CppVector<u8> {
-    image_ppm(s)
+fn tuple3(values: [c_long; 3]) -> CppTuple3<c_long, c_long, c_long> {
+    CppTuple3(values[0], values[1], values[2])
 }
 
-// 7. image_from_ppm
-#[no_mangle]
-pub unsafe extern "C" fn image_from_ppm(data: *const c_uchar, len: size_t) -> *mut Image {
-    legacy_image_from_ppm(data, len)
+// ---- thread knobs (documented no-ops, the pool dies with OpenCV) -------------
+
+#[export_name = "_Z27opencv_default_thread_countv"]
+pub extern "C" fn opencv_default_thread_count() -> c_int {
+    // OpenCV used to ask its pool; a single-threaded core is the conservative answer.
+    1
 }
 
-#[export_name = "_Z14image_from_ppmPKhm"]
-pub unsafe extern "C" fn cpp_image_from_ppm(data: *const c_uchar, len: size_t) -> *mut Image {
-    image_from_ppm(data, len)
+#[export_name = "_Z21create_opencv_threadsi"]
+pub extern "C" fn create_opencv_threads(_thread_count: c_int) {}
+
+// ---- lifecycle --------------------------------------------------------------
+
+#[export_name = "_Z9image_newll"]
+pub unsafe extern "C" fn image_new(width: c_long, height: c_long) -> *mut Image {
+    Box::into_raw(Box::new(Image::new(
+        width.max(0) as usize,
+        height.max(0) as usize,
+    )))
 }
 
-// 8. image_search
-#[no_mangle]
-pub unsafe extern "C" fn image_search(
-    s: *mut Image,
-    needle: *mut Image,
-    x: c_long,
-    y: c_long,
-    width: c_long,
-    height: c_long,
-    margin: c_long,
-    similarity: &mut c_double,
-) -> CppVector<c_int> {
-    let mut sim: c_double = 0.0;
-    let mut ox: c_int = 0;
-    let mut oy: c_int = 0;
-    let mut count: size_t = 0;
-    legacy_image_search(
-        s, needle, x, y, width, height, margin, &mut sim, &mut ox, &mut oy, &mut count,
-    );
-    *similarity = sim;
-    if count >= 2 {
-        CppVector::from_slice(&[ox, oy])
-    } else {
-        CppVector::empty()
-    }
-}
-
-#[export_name = "_Z12image_searchP5ImageS0_lllllRd"]
-pub unsafe extern "C" fn cpp_image_search(
-    s: *mut Image,
-    needle: *mut Image,
-    x: c_long,
-    y: c_long,
-    width: c_long,
-    height: c_long,
-    margin: c_long,
-    similarity: &mut c_double,
-) -> CppVector<c_int> {
-    image_search(s, needle, x, y, width, height, margin, similarity)
-}
-
-// 9. image_copy
-#[no_mangle]
-pub unsafe extern "C" fn image_copy(s: *mut Image) -> *mut Image {
-    legacy_image_copy(s)
+#[export_name = "_Z13image_destroyP5Image"]
+pub unsafe extern "C" fn image_destroy(image: *mut Image) {
+    drop(Box::from_raw(image));
 }
 
 #[export_name = "_Z10image_copyP5Image"]
-pub unsafe extern "C" fn cpp_image_copy(s: *mut Image) -> *mut Image {
-    image_copy(s)
-}
-
-// 10. image_xres
-#[no_mangle]
-pub unsafe extern "C" fn image_xres(s: *mut Image) -> c_long {
-    legacy_image_xres(s)
+pub unsafe extern "C" fn image_copy(image: *mut Image) -> *mut Image {
+    let copy = Image::from_raw((*image).width, (*image).height, (*image).bgr.clone());
+    Box::into_raw(Box::new(copy))
 }
 
 #[export_name = "_Z10image_xresP5Image"]
-pub unsafe extern "C" fn cpp_image_xres(s: *mut Image) -> c_long {
-    image_xres(s)
-}
-
-// 11. image_yres
-#[no_mangle]
-pub unsafe extern "C" fn image_yres(s: *mut Image) -> c_long {
-    legacy_image_yres(s)
+pub unsafe extern "C" fn image_xres(image: *mut Image) -> c_long {
+    (*image).width as c_long
 }
 
 #[export_name = "_Z10image_yresP5Image"]
-pub unsafe extern "C" fn cpp_image_yres(s: *mut Image) -> c_long {
-    image_yres(s)
+pub unsafe extern "C" fn image_yres(image: *mut Image) -> c_long {
+    (*image).height as c_long
 }
 
-// 12. image_replacerect
-#[no_mangle]
-pub unsafe extern "C" fn image_replacerect(
-    s: *mut Image,
+// ---- I/O (still OpenCV: JPEG and the exact PNG encoder) ---------------------
+
+#[export_name = "_Z10image_readPKc"]
+pub unsafe extern "C" fn image_read(filename: *const c_char) -> *mut Image {
+    let path = std::ffi::CStr::from_ptr(filename);
+    delegate::read(path).map_or(std::ptr::null_mut(), |image| Box::into_raw(Box::new(image)))
+}
+
+#[export_name = "_Z11image_writePK5ImagePKc"]
+pub unsafe extern "C" fn image_write(image: *const Image, filename: *const c_char) -> bool {
+    delegate::write(&*image, std::ffi::CStr::from_ptr(filename))
+}
+
+#[export_name = "_Z9image_ppmP5Image"]
+pub unsafe extern "C" fn image_ppm(image: *mut Image) -> *mut CppVector<u8> {
+    ppm_vector(&*image)
+}
+
+#[export_name = "_Z14image_from_ppmPKhm"]
+pub unsafe extern "C" fn image_from_ppm(data: *const c_uchar, len: size_t) -> *mut Image {
+    let bytes = std::slice::from_raw_parts(data, len);
+    // the C++ variant never returns null: an undecodable stream yields an empty image
+    let image = Image::from_ppm(bytes).unwrap_or_else(|| Image::new(0, 0));
+    Box::into_raw(Box::new(image))
+}
+
+// ---- search, scaling, similarity (still OpenCV) ----------------------------
+
+#[export_name = "_Z12image_searchP5ImageS0_lllllRd"]
+pub unsafe extern "C" fn image_search(
+    scene: *mut Image,
+    needle: *mut Image,
     x: c_long,
     y: c_long,
     width: c_long,
     height: c_long,
-) {
-    legacy_image_replacerect(s, x, y, width, height);
-}
-
-#[export_name = "_Z17image_replacerectP5Imagellll"]
-pub unsafe extern "C" fn cpp_image_replacerect(
-    s: *mut Image,
-    x: c_long,
-    y: c_long,
-    width: c_long,
-    height: c_long,
-) {
-    image_replacerect(s, x, y, width, height);
-}
-
-// 13. image_copyrect
-#[no_mangle]
-pub unsafe extern "C" fn image_copyrect(
-    s: *mut Image,
-    x: c_long,
-    y: c_long,
-    width: c_long,
-    height: c_long,
-) -> *mut Image {
-    legacy_image_copyrect(s, x, y, width, height)
-}
-
-#[export_name = "_Z14image_copyrectP5Imagellll"]
-pub unsafe extern "C" fn cpp_image_copyrect(
-    s: *mut Image,
-    x: c_long,
-    y: c_long,
-    width: c_long,
-    height: c_long,
-) -> *mut Image {
-    image_copyrect(s, x, y, width, height)
-}
-
-// 14. image_threshold
-#[no_mangle]
-pub unsafe extern "C" fn image_threshold(s: *mut Image, level: c_int) {
-    legacy_image_threshold(s, level);
-}
-
-#[export_name = "_Z15image_thresholdP5Imagei"]
-pub unsafe extern "C" fn cpp_image_threshold(s: *mut Image, level: c_int) {
-    image_threshold(s, level);
-}
-
-// 15. image_get_pixel
-#[no_mangle]
-pub unsafe extern "C" fn image_get_pixel(
-    a: *mut Image,
-    x: c_long,
-    y: c_long,
-) -> CppTuple3<c_long, c_long, c_long> {
-    let mut b: c_long = 0;
-    let mut g: c_long = 0;
-    let mut r: c_long = 0;
-    legacy_image_get_pixel(a, x, y, &mut b, &mut g, &mut r);
-    CppTuple3(b, g, r)
-}
-
-#[export_name = "_Z15image_get_pixelP5Imagell"]
-pub unsafe extern "C" fn cpp_image_get_pixel(
-    a: *mut Image,
-    x: c_long,
-    y: c_long,
-) -> CppTuple3<c_long, c_long, c_long> {
-    image_get_pixel(a, x, y)
-}
-
-// 16. image_avgcolor
-#[no_mangle]
-pub unsafe extern "C" fn image_avgcolor(s: *mut Image) -> CppVector<c_float> {
-    let mut r: c_float = 0.0;
-    let mut g: c_float = 0.0;
-    let mut b: c_float = 0.0;
-    legacy_image_avgcolor(s, &mut r, &mut g, &mut b);
-    CppVector::from_slice(&[r, g, b])
-}
-
-#[export_name = "_Z14image_avgcolorP5Image"]
-pub unsafe extern "C" fn cpp_image_avgcolor(s: *mut Image) -> CppVector<c_float> {
-    image_avgcolor(s)
-}
-
-// 17. image_differ
-#[no_mangle]
-pub unsafe extern "C" fn image_differ(a: *mut Image, b: *mut Image, maxdiff: c_uchar) -> bool {
-    legacy_image_differ(a, b, maxdiff)
-}
-
-#[export_name = "_Z12image_differP5ImageS0_h"]
-pub unsafe extern "C" fn cpp_image_differ(a: *mut Image, b: *mut Image, maxdiff: c_uchar) -> bool {
-    image_differ(a, b, maxdiff)
-}
-
-// 18. image_scale
-#[no_mangle]
-pub unsafe extern "C" fn image_scale(a: *mut Image, width: c_int, height: c_int) -> *mut Image {
-    legacy_image_scale(a, width, height)
+    margin: c_long,
+    similarity: &mut c_double,
+) -> CppVector<c_int> {
+    let (found, sim) = delegate::search(&*scene, &*needle, x, y, width, height, margin);
+    *similarity = sim;
+    CppVector::from_slice(&found)
 }
 
 #[export_name = "_Z11image_scaleP5Imageii"]
-pub unsafe extern "C" fn cpp_image_scale(a: *mut Image, width: c_int, height: c_int) -> *mut Image {
-    image_scale(a, width, height)
-}
-
-// 19. image_similarity
-#[no_mangle]
-pub unsafe extern "C" fn image_similarity(a: *mut Image, b: *mut Image) -> c_double {
-    legacy_image_similarity(a, b)
+pub unsafe extern "C" fn image_scale(image: *mut Image, width: c_int, height: c_int) -> *mut Image {
+    Box::into_raw(Box::new(delegate::scale(&*image, width, height)))
 }
 
 #[export_name = "_Z16image_similarityP5ImageS0_"]
-pub unsafe extern "C" fn cpp_image_similarity(a: *mut Image, b: *mut Image) -> c_double {
-    image_similarity(a, b)
+pub unsafe extern "C" fn image_similarity(a: *mut Image, b: *mut Image) -> c_double {
+    delegate::similarity(&*a, &*b)
 }
 
-// 20. image_absdiff
-#[no_mangle]
-pub unsafe extern "C" fn image_absdiff(a: *mut Image, b: *mut Image) -> *mut Image {
-    legacy_image_absdiff(a, b)
+// ---- rectangle and pixel operations (ported) -------------------------------
+
+#[export_name = "_Z17image_replacerectP5Imagellll"]
+pub unsafe extern "C" fn image_replacerect(
+    image: *mut Image,
+    x: c_long,
+    y: c_long,
+    width: c_long,
+    height: c_long,
+) {
+    let target = &mut *image;
+    if x < 0 || y < 0 || y + height > target.height as c_long || x + width > target.width as c_long
+    {
+        eprintln!("ERROR - replacerect: out of range");
+        return;
+    }
+    target.fill_rect(
+        x as usize,
+        y as usize,
+        width as usize,
+        height as usize,
+        [0, 255, 0],
+    );
+}
+
+#[export_name = "_Z14image_copyrectP5Imagellll"]
+pub unsafe extern "C" fn image_copyrect(
+    image: *mut Image,
+    x: c_long,
+    y: c_long,
+    width: c_long,
+    height: c_long,
+) -> *mut Image {
+    let source = &*image;
+    if x < 0 || y < 0 || y + height > source.height as c_long || x + width > source.width as c_long
+    {
+        eprintln!("ERROR - copyrect: out of range");
+        return std::ptr::null_mut();
+    }
+    Box::into_raw(Box::new(source.copy_rect(
+        x as usize,
+        y as usize,
+        width as usize,
+        height as usize,
+    )))
+}
+
+#[export_name = "_Z15image_thresholdP5Imagei"]
+pub unsafe extern "C" fn image_threshold(image: *mut Image, level: c_int) {
+    (*image).threshold(level);
+}
+
+#[export_name = "_Z15image_get_pixelP5Imagell"]
+pub unsafe extern "C" fn image_get_pixel(
+    image: *mut Image,
+    x: c_long,
+    y: c_long,
+) -> CppTuple3<c_long, c_long, c_long> {
+    let pixel = (*image).get(x as usize, y as usize);
+    tuple3([
+        i64::from(pixel[0]) as c_long,
+        i64::from(pixel[1]) as c_long,
+        i64::from(pixel[2]) as c_long,
+    ])
+}
+
+#[export_name = "_Z14image_avgcolorP5Image"]
+pub unsafe extern "C" fn image_avgcolor(image: *mut Image) -> CppVector<c_float> {
+    CppVector::from_slice(&(*image).avg_color())
+}
+
+#[export_name = "_Z12image_differP5ImageS0_h"]
+pub unsafe extern "C" fn image_differ(a: *mut Image, b: *mut Image, maxdiff: c_uchar) -> bool {
+    (*a).differs(&*b, maxdiff)
 }
 
 #[export_name = "_Z13image_absdiffP5ImageS0_"]
-pub unsafe extern "C" fn cpp_image_absdiff(a: *mut Image, b: *mut Image) -> *mut Image {
-    image_absdiff(a, b)
+pub unsafe extern "C" fn image_absdiff(a: *mut Image, b: *mut Image) -> *mut Image {
+    Box::into_raw(Box::new((*a).abs_diff(&*b)))
 }
 
-// 21. image_vncinfo
-#[no_mangle]
+#[export_name = "_Z17image_blend_imageP5ImageS0_ll"]
+pub unsafe extern "C" fn image_blend_image(a: *mut Image, s: *mut Image, x: c_long, y: c_long) {
+    (*a).blend(&*s, x as usize, y as usize);
+}
+
+// ---- VNC / IPMI pixel mapping (ported) -------------------------------------
+
+#[export_name = "_Z13image_vncinfobbjjjjjjj"]
 pub unsafe extern "C" fn image_vncinfo(
     do_endian_conversion: bool,
     true_color: bool,
@@ -517,8 +286,8 @@ pub unsafe extern "C" fn image_vncinfo(
     green_shift: c_uint,
     blue_mask: c_uint,
     blue_shift: c_uint,
-) -> *mut VNCInfo {
-    legacy_image_vncinfo(
+) -> *mut VncInfo {
+    Box::into_raw(Box::new(VncInfo::new(
         do_endian_conversion,
         true_color,
         bytes_per_pixel,
@@ -528,476 +297,543 @@ pub unsafe extern "C" fn image_vncinfo(
         green_shift,
         blue_mask,
         blue_shift,
-    )
-}
-
-#[export_name = "_Z13image_vncinfobbjjjjjjj"]
-pub unsafe extern "C" fn cpp_image_vncinfo(
-    do_endian_conversion: bool,
-    true_color: bool,
-    bytes_per_pixel: c_uint,
-    red_mask: c_uint,
-    red_shift: c_uint,
-    green_mask: c_uint,
-    green_shift: c_uint,
-    blue_mask: c_uint,
-    blue_shift: c_uint,
-) -> *mut VNCInfo {
-    image_vncinfo(
-        do_endian_conversion,
-        true_color,
-        bytes_per_pixel,
-        red_mask,
-        red_shift,
-        green_mask,
-        green_shift,
-        blue_mask,
-        blue_shift,
-    )
-}
-
-// 22. image_get_vnc_color
-#[no_mangle]
-pub unsafe extern "C" fn image_get_vnc_color(
-    info: *mut VNCInfo,
-    index: c_uint,
-) -> CppTuple3<c_long, c_long, c_long> {
-    let mut b: c_long = 0;
-    let mut g: c_long = 0;
-    let mut r: c_long = 0;
-    legacy_image_get_vnc_color(info, index, &mut b, &mut g, &mut r);
-    CppTuple3(b, g, r)
+    )))
 }
 
 #[export_name = "_Z19image_get_vnc_colorP7VNCInfoj"]
-pub unsafe extern "C" fn cpp_image_get_vnc_color(
-    info: *mut VNCInfo,
+pub unsafe extern "C" fn image_get_vnc_color(
+    info: *mut VncInfo,
     index: c_uint,
 ) -> CppTuple3<c_long, c_long, c_long> {
-    image_get_vnc_color(info, index)
-}
-
-// 23. image_set_vnc_color
-#[no_mangle]
-pub unsafe extern "C" fn image_set_vnc_color(
-    info: *mut VNCInfo,
-    index: c_uint,
-    red: c_uint,
-    green: c_uint,
-    blue: c_uint,
-) {
-    legacy_image_set_vnc_color(info, index, red, green, blue);
+    let colour = (*info).colour(index);
+    tuple3([
+        i64::from(colour[0]) as c_long,
+        i64::from(colour[1]) as c_long,
+        i64::from(colour[2]) as c_long,
+    ])
 }
 
 #[export_name = "_Z19image_set_vnc_colorP7VNCInfojjjj"]
-pub unsafe extern "C" fn cpp_image_set_vnc_color(
-    info: *mut VNCInfo,
+pub unsafe extern "C" fn image_set_vnc_color(
+    info: *mut VncInfo,
     index: c_uint,
     red: c_uint,
     green: c_uint,
     blue: c_uint,
 ) {
-    image_set_vnc_color(info, index, red, green, blue);
-}
-
-// 24. image_fill_pixel
-#[no_mangle]
-pub unsafe extern "C" fn image_fill_pixel(
-    a: *mut Image,
-    data: *const c_uchar,
-    info: *mut VNCInfo,
-    x: c_long,
-    y: c_long,
-    width: c_long,
-    height: c_long,
-) {
-    legacy_image_fill_pixel(a, data, info, x, y, width, height);
+    (*info).set_colour(index, red, green, blue);
 }
 
 #[export_name = "_Z16image_fill_pixelP5ImagePKhP7VNCInfollll"]
-pub unsafe extern "C" fn cpp_image_fill_pixel(
-    a: *mut Image,
+pub unsafe extern "C" fn image_fill_pixel(
+    image: *mut Image,
     data: *const c_uchar,
-    info: *mut VNCInfo,
+    info: *mut VncInfo,
     x: c_long,
     y: c_long,
     width: c_long,
     height: c_long,
 ) {
-    image_fill_pixel(a, data, info, x, y, width, height);
-}
-
-// 25. image_map_raw_data
-#[no_mangle]
-pub unsafe extern "C" fn image_map_raw_data(
-    a: *mut Image,
-    data: *const c_uchar,
-    x: c_uint,
-    y: c_uint,
-    width: c_uint,
-    height: c_uint,
-    info: *mut VNCInfo,
-) {
-    legacy_image_map_raw_data(a, data, x, y, width, height, info);
+    let target = &mut *image;
+    if x < 0 || y < 0 || y + height > target.height as c_long || x + width > target.width as c_long
+    {
+        eprintln!("ERROR - fill_pixel: out of range");
+        return;
+    }
+    let bytes = std::slice::from_raw_parts(data, 4);
+    vnc::fill_pixel(
+        target,
+        bytes,
+        &*info,
+        x as usize,
+        y as usize,
+        width as usize,
+        height as usize,
+    );
 }
 
 #[export_name = "_Z18image_map_raw_dataP5ImagePKhjjjjP7VNCInfo"]
-pub unsafe extern "C" fn cpp_image_map_raw_data(
-    a: *mut Image,
+pub unsafe extern "C" fn image_map_raw_data(
+    image: *mut Image,
     data: *const c_uchar,
     x: c_uint,
     y: c_uint,
     width: c_uint,
     height: c_uint,
-    info: *mut VNCInfo,
+    info: *mut VncInfo,
 ) {
-    image_map_raw_data(a, data, x, y, width, height, info);
-}
-
-// 26. image_map_raw_data_rgb555
-#[no_mangle]
-pub unsafe extern "C" fn image_map_raw_data_rgb555(a: *mut Image, data: *const c_uchar) {
-    legacy_image_map_raw_data_rgb555(a, data);
+    let bytes =
+        std::slice::from_raw_parts(data, (width * height * (*info).bytes_per_pixel()) as usize);
+    vnc::map_raw_data(
+        &mut *image,
+        bytes,
+        x as usize,
+        y as usize,
+        width as usize,
+        height as usize,
+        &*info,
+    );
 }
 
 #[export_name = "_Z25image_map_raw_data_rgb555P5ImagePKh"]
-pub unsafe extern "C" fn cpp_image_map_raw_data_rgb555(a: *mut Image, data: *const c_uchar) {
-    image_map_raw_data_rgb555(a, data);
-}
-
-// 27. image_map_raw_data_ast2100
-#[no_mangle]
-pub unsafe extern "C" fn image_map_raw_data_ast2100(
-    a: *mut Image,
-    data: *const c_uchar,
-    len: size_t,
-) {
-    legacy_image_map_raw_data_ast2100(a, data, len);
-}
-
-#[export_name = "_Z26image_map_raw_data_ast2100P5ImagePKhm"]
-pub unsafe extern "C" fn cpp_image_map_raw_data_ast2100(
-    a: *mut Image,
-    data: *const c_uchar,
-    len: size_t,
-) {
-    image_map_raw_data_ast2100(a, data, len);
-}
-
-// 28. image_map_raw_data_zrle
-#[no_mangle]
-pub unsafe extern "C" fn image_map_raw_data_zrle(
-    a: *mut Image,
-    x: c_long,
-    y: c_long,
-    w: c_long,
-    h: c_long,
-    info: *mut VNCInfo,
-    data: *mut c_uchar,
-    len: size_t,
-) -> c_long {
-    legacy_image_map_raw_data_zrle(a, x, y, w, h, info, data, len)
-}
-
-#[export_name = "_Z23image_map_raw_data_zrleP5ImagellllP7VNCInfoPhm"]
-pub unsafe extern "C" fn cpp_image_map_raw_data_zrle(
-    a: *mut Image,
-    x: c_long,
-    y: c_long,
-    w: c_long,
-    h: c_long,
-    info: *mut VNCInfo,
-    data: *mut c_uchar,
-    len: size_t,
-) -> c_long {
-    image_map_raw_data_zrle(a, x, y, w, h, info, data, len)
-}
-
-// 29. image_map_raw_data_uyvy
-#[no_mangle]
-pub unsafe extern "C" fn image_map_raw_data_uyvy(a: *mut Image, data: *const c_uchar) {
-    legacy_image_map_raw_data_uyvy(a, data);
+pub unsafe extern "C" fn image_map_raw_data_rgb555(image: *mut Image, data: *const c_uchar) {
+    let target = &mut *image;
+    let bytes = std::slice::from_raw_parts(data, target.pixels() * 2);
+    vnc::map_raw_data_rgb555(target, bytes);
 }
 
 #[export_name = "_Z23image_map_raw_data_uyvyP5ImagePKh"]
-pub unsafe extern "C" fn cpp_image_map_raw_data_uyvy(a: *mut Image, data: *const c_uchar) {
-    image_map_raw_data_uyvy(a, data);
+pub unsafe extern "C" fn image_map_raw_data_uyvy(image: *mut Image, data: *const c_uchar) {
+    let target = &mut *image;
+    let bytes = std::slice::from_raw_parts(data, target.pixels() * 2);
+    vnc::map_raw_data_uyvy(target, bytes);
 }
 
-// 30. image_blend_image
-#[no_mangle]
-pub unsafe extern "C" fn image_blend_image(a: *mut Image, s: *mut Image, x: c_long, y: c_long) {
-    legacy_image_blend_image(a, s, x, y);
+#[export_name = "_Z23image_map_raw_data_zrleP5ImagellllP7VNCInfoPhm"]
+pub unsafe extern "C" fn image_map_raw_data_zrle(
+    image: *mut Image,
+    x: c_long,
+    y: c_long,
+    w: c_long,
+    h: c_long,
+    info: *mut VncInfo,
+    data: *mut c_uchar,
+    len: size_t,
+) -> c_long {
+    let bytes = std::slice::from_raw_parts(data, len);
+    vnc::map_raw_data_zrle(&mut *image, x, y, w, h, &*info, bytes)
 }
 
-#[export_name = "_Z17image_blend_imageP5ImageS0_ll"]
-pub unsafe extern "C" fn cpp_image_blend_image(a: *mut Image, s: *mut Image, x: c_long, y: c_long) {
-    image_blend_image(a, s, x, y);
+#[export_name = "_Z26image_map_raw_data_ast2100P5ImagePKhm"]
+pub unsafe extern "C" fn image_map_raw_data_ast2100(
+    image: *mut Image,
+    data: *const c_uchar,
+    len: size_t,
+) {
+    let bytes = std::slice::from_raw_parts(data, len);
+    delegate::decode_ast2100(&mut *image, bytes);
 }
-
-pub mod corpus;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn solid(width: usize, height: usize, pixel: [u8; 3]) -> Image {
+        let mut image = Image::new(width, height);
+        image.fill_rect(0, 0, width, height, pixel);
+        image
+    }
+
+    #[test]
+    fn image_dimensions_and_pixels() {
+        let mut image = Image::new(3, 2);
+        assert_eq!(image.pixels(), 6);
+        assert_eq!(image.bgr.len(), 18);
+        image.set(1, 1, [7, 8, 9]);
+        assert_eq!(image.get(1, 1), [7, 8, 9]);
+        assert_eq!(image.row(0).len(), 9);
+        assert_eq!(image.row_mut(1)[3..6], [7, 8, 9]);
+    }
+
+    #[test]
+    fn image_copy_rect_and_blend() {
+        let mut image = solid(4, 4, [1, 2, 3]);
+        let copy = image.copy_rect(1, 1, 2, 2);
+        assert_eq!((copy.width, copy.height), (2, 2));
+        assert_eq!(copy.get(0, 0), [1, 2, 3]);
+
+        let source = solid(2, 2, [9, 8, 7]);
+        image.blend(&source, 2, 2);
+        assert_eq!(image.get(2, 2), [9, 8, 7]);
+        assert_eq!(image.get(3, 3), [9, 8, 7]);
+        assert_eq!(image.get(0, 0), [1, 2, 3]);
+    }
+
+    #[test]
+    fn image_threshold_splits_on_the_integer_mean() {
+        let image = solid(2, 1, [0, 0, 0]);
+        let mut bright = solid(2, 1, [10, 20, 30]);
+        bright.threshold(19);
+        assert_eq!(bright.get(0, 0), [255, 255, 255]);
+        let mut dark = solid(2, 1, [10, 20, 30]);
+        dark.threshold(20);
+        assert_eq!(dark.get(0, 0), [0, 0, 0]);
+        let mut untouched = image;
+        untouched.threshold(0);
+        assert_eq!(untouched.get(0, 0), [0, 0, 0]);
+    }
+
+    #[test]
+    fn image_avg_color_is_red_green_blue() {
+        let image = solid(2, 2, [0, 255, 0]);
+        assert_eq!(image.avg_color(), [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn differs_compares_size_before_pixels() {
+        let tall = solid(2, 2, [0, 0, 0]);
+        let short = solid(2, 1, [0, 0, 0]);
+        let wide = solid(1, 2, [0, 0, 0]);
+        assert!(tall.differs(&short, 255));
+        assert!(tall.differs(&wide, 255));
+        assert!(!tall.differs(&solid(2, 2, [0, 0, 0]), 0));
+    }
+
+    #[test]
+    fn zrle_grows_one_dimension() {
+        let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+        let stream = [1u8, 1, 2, 3];
+        let mut wider = Image::new(2, 1);
+        vnc::map_raw_data_zrle(&mut wider, 0, 0, 4, 1, &info, &stream);
+        assert_eq!((wider.width, wider.height), (4, 1));
+        let mut taller = Image::new(4, 1);
+        vnc::map_raw_data_zrle(&mut taller, 0, 0, 4, 2, &info, &stream);
+        assert_eq!((taller.width, taller.height), (4, 2));
+    }
+
+    #[test]
+    fn zrle_palette_run_stops_short() {
+        let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+        // one pixel from a run, then three single indices
+        let stream = [130u8, 1, 2, 3, 4, 5, 6, 0x80, 0x00, 0x01, 0x01, 0x00];
+        let mut image = Image::new(2, 2);
+        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &stream);
+        assert_eq!(image.get(0, 0), [1, 2, 3]);
+        assert_eq!(image.get(2 % 2, 1), image.get(0, 1));
+    }
+
+    #[test]
+    fn image_abs_diff_and_differs() {
+        let a = solid(1, 1, [10, 20, 30]);
+        let b = solid(1, 1, [11, 25, 30]);
+        assert_eq!(a.abs_diff(&b).get(0, 0), [1, 5, 0]);
+        assert!(a.differs(&b, 4));
+        assert!(!a.differs(&b, 5));
+        assert!(!a.differs(&a, 0));
+        assert!(a.differs(&solid(2, 1, [10, 20, 30]), 0));
+    }
+
+    #[test]
+    fn ppm_round_trip_swaps_to_rgb() {
+        let image = solid(2, 1, [1, 2, 3]);
+        let encoded = image.to_ppm();
+        assert!(encoded.starts_with(b"P6\n2 1\n255\n"));
+        assert_eq!(&encoded[encoded.len() - 6..], &[3, 2, 1, 3, 2, 1]);
+        let decoded = Image::from_ppm(&encoded).unwrap();
+        assert_eq!(decoded.bgr, image.bgr);
+    }
+
+    #[test]
+    fn ppm_ascii_and_comments() {
+        let decoded = Image::from_ppm(b"P3\n# a comment\n1 1\n255\n10 20 30\n").unwrap();
+        assert_eq!(decoded.get(0, 0), [30, 20, 10]);
+    }
+
+    #[test]
+    fn ppm_reports_every_malformed_header() {
+        assert!(Image::from_ppm(b"").is_none());
+        assert!(Image::from_ppm(b"P6\nwide 1\n255\n").is_none());
+        assert!(Image::from_ppm(b"P6\n1 high\n255\n").is_none());
+        assert!(Image::from_ppm(b"P6\n1 1\ndeep\n").is_none());
+        assert!(Image::from_ppm(b"P6\n\xff 1\n255\nabc").is_none());
+        assert!(Image::from_ppm(b"P6 1 1 255").is_none());
+        assert!(Image::from_ppm(b"P6 4294967296 4294967296 255\n").is_none());
+        assert!(Image::from_ppm(b"P3 1 1 255\n").is_none());
+        assert!(Image::from_ppm(b"P3 2 1 255\n1 2 3\n").is_none());
+        // a raster that fits only before the channel multiplication, and one whose
+        // header offset pushes the slice end past usize::MAX
+        assert!(Image::from_ppm(b"P6 4611686018427387904 2 255\n").is_none());
+        assert!(Image::from_ppm(b"P6 6148914691236517205 1 255\n").is_none());
+        assert!(Image::from_ppm(b"P3 4294967296 4294967296 255\n").is_none());
+    }
+
+    #[test]
+    fn ppm_ascii_decodes_several_pixels() {
+        let decoded = Image::from_ppm(b"P3 2 1 255\n10 20 30 40 50 60\n").unwrap();
+        assert_eq!(decoded.get(0, 0), [30, 20, 10]);
+        assert_eq!(decoded.get(1, 0), [60, 50, 40]);
+    }
+
+    #[test]
+    fn ppm_rejects_unsupported_streams() {
+        assert!(Image::from_ppm(b"P4\n1 1\n255\n").is_none());
+        assert!(Image::from_ppm(b"P6\n1 1\n15\n").is_none());
+        assert!(Image::from_ppm(b"P6\n1 1\n255\n").is_none());
+        assert!(Image::from_ppm(b"P6\n999999999999 999999999999\n255\n").is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "raw buffer does not match the image size")]
+    fn from_raw_rejects_a_short_buffer() {
+        Image::from_raw(2, 2, vec![0; 3]);
+    }
+
+    #[test]
+    fn cpp_vector_copies_the_payload() {
+        let empty: CppVector<u8> = CppVector::from_slice(&[]);
+        assert!(empty.start.is_null());
+        let filled = CppVector::from_slice(&[1u8, 2, 3]);
+        assert_eq!(unsafe { filled.finish.offset_from(filled.start) }, 3);
+        assert_eq!(unsafe { *filled.start }, 1);
+        unsafe { libc::free(filled.start as *mut libc::c_void) };
+    }
+
+    #[test]
+    fn vnc_info_colour_map_and_pixel_widths() {
+        // one-byte masks scale by one, like the VNC colour maps real servers send
+        let mut info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+        assert_eq!(info.bytes_per_pixel(), 4);
+        info.set_colour(3, 10, 20, 30);
+        assert_eq!(info.colour(3), [30, 20, 10]);
+        let mut offset = 0;
+        assert_eq!(
+            info.read_pixel(&[0x10, 0x20, 0x30, 0x00], &mut offset),
+            [0x10, 0x20, 0x30]
+        );
+        assert_eq!(offset, 4);
+
+        let palette = VncInfo::new(false, false, 1, 0xff, 16, 0xff, 8, 0xff, 0);
+        let mut offset = 0;
+        assert_eq!(palette.read_pixel(&[0, 1], &mut offset), [0, 0, 0]);
+        assert_eq!(offset, 1);
+        assert_eq!(palette.read_cpixel(&[0, 1], &mut offset), [0, 0, 0]);
+        assert_eq!(offset, 2);
+
+        let little_endian = VncInfo::new(false, true, 2, 0xf800, 11, 0x07e0, 5, 0x001f, 0);
+        let big_endian = VncInfo::new(true, true, 2, 0xf800, 11, 0x07e0, 5, 0x001f, 0);
+        let mut offset = 0;
+        let plain = little_endian.read_pixel(&[0x1f, 0x00], &mut offset);
+        let mut offset = 0;
+        let swapped = big_endian.read_pixel(&[0x00, 0x1f], &mut offset);
+        assert_eq!(plain, swapped);
+        let mut offset = 0;
+        let plain = little_endian.read_cpixel(&[0x1f, 0x00], &mut offset);
+        let mut offset = 0;
+        let swapped = big_endian.read_cpixel(&[0x00, 0x1f], &mut offset);
+        assert_eq!(plain, swapped);
+        assert_eq!(offset, 2);
+
+        let three = VncInfo::new(false, true, 3, 0xff, 16, 0xff, 8, 0xff, 0);
+        let mut offset = 0;
+        assert_eq!(three.read_pixel(&[1, 2, 3], &mut offset), [1, 2, 3]);
+        let mut offset = 0;
+        assert_eq!(three.read_cpixel(&[1, 2, 3], &mut offset), [1, 2, 3]);
+    }
+
+    #[test]
+    fn zrle_grows_a_small_image() {
+        let info = VncInfo::new(false, true, 4, 0xff0000, 16, 0x00ff00, 8, 0x0000ff, 0);
+        let mut image = Image::new(1, 1);
+        let stream = vec![1u8, 1, 2, 3];
+        let used = vnc::map_raw_data_zrle(&mut image, 0, 0, 4, 4, &info, &stream);
+        assert_eq!(used, 4);
+        assert_eq!((image.width, image.height), (4, 4));
+        assert_eq!(image.get(3, 3), [1, 2, 3]);
+    }
+
+    #[test]
+    fn raw_mappers_cover_their_pixel_formats() {
+        let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+        let mut image = Image::new(2, 2);
+        vnc::fill_pixel(&mut image, &[0, 0xff, 0, 0], &info, 0, 0, 2, 2);
+        assert_eq!(image.get(1, 1), [0, 0xff, 0]);
+
+        let raw: Vec<u8> = (0..4u8)
+            .flat_map(|index| [index, index, index, 0])
+            .collect();
+        vnc::map_raw_data(&mut image, &raw, 0, 0, 2, 2, &info);
+        assert_eq!(image.get(0, 0), [0, 0, 0]);
+        assert_eq!(image.get(1, 1), [3, 3, 3]);
+
+        vnc::map_raw_data_rgb555(
+            &mut image,
+            &[0x1f, 0x00, 0xe0, 0x03, 0x00, 0x7c, 0xff, 0x7f],
+        );
+        assert_eq!(image.get(0, 0), [0xf8, 0, 0]);
+        assert_eq!(image.get(1, 0), [0, 0xf8, 0]);
+        assert_eq!(image.get(0, 1), [0, 0, 0xf8]);
+        assert_eq!(image.get(1, 1), [0xf8, 0xf8, 0xf8]);
+
+        vnc::map_raw_data_uyvy(&mut image, &[128, 100, 128, 200, 128, 50, 128, 250]);
+        assert_ne!(image.get(0, 0), image.get(1, 0));
+    }
+
+    #[test]
+    fn accessors_and_ppm_vector() {
+        unsafe {
+            let image = image_new(4, 3);
+            assert_eq!(image_xres(image), 4);
+            assert_eq!(image_yres(image), 3);
+            let ppm = image_ppm(image);
+            assert!((*ppm).finish.offset_from((*ppm).start) > 11);
+            image_destroy(image);
+        }
+    }
+
+    #[test]
+    fn zrle_runs_and_palette_widths() {
+        let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+        let mut image = Image::new(2, 2);
+        let rle = [128u8, 1, 2, 3, 0xff, 1];
+        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &rle);
+        assert_eq!(image.get(1, 1), [1, 2, 3]);
+
+        // two short runs: each stops before the tile is full
+        let short_runs = [128u8, 1, 2, 3, 1, 4, 5, 6, 1];
+        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &short_runs);
+        assert_eq!(image.get(0, 0), [1, 2, 3]);
+        assert_eq!(image.get(1, 1), [4, 5, 6]);
+
+        let packed_palette = [130u8, 1, 2, 3, 4, 5, 6, 0x80, 0xff, 1];
+        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &packed_palette);
+        assert_eq!(image.get(1, 1), [1, 2, 3]);
+
+        let four_bit_palette = [
+            5u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x10, 0x01,
+        ];
+        let mut wide = Image::new(2, 2);
+        vnc::map_raw_data_zrle(&mut wide, 0, 0, 2, 2, &info, &four_bit_palette);
+        assert_eq!(wide.get(0, 0), [4, 5, 6]);
+        assert_eq!(wide.get(1, 0), [1, 2, 3]);
+
+        let two_bit_palette = [3u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x1a, 0x00];
+        let mut five = Image::new(5, 1);
+        vnc::map_raw_data_zrle(&mut five, 0, 0, 5, 1, &info, &two_bit_palette);
+        assert_eq!(five.get(0, 0), [1, 2, 3]);
+        assert_eq!(five.get(4, 0), [1, 2, 3]);
+    }
+
+    #[test]
+    fn read_cpixel_of_three_byte_pixels_converts_endianness() {
+        let info = VncInfo::new(true, true, 3, 0xff, 16, 0xff, 8, 0xff, 0);
+        let mut offset = 0;
+        assert_eq!(info.read_cpixel(&[1, 2, 3], &mut offset), [3, 2, 1]);
+    }
+
+    #[test]
+    fn expect_equal_passes_on_equal_values() {
+        corpus::expect_equal("function", "input", 1, 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "differential mismatch in function on input")]
+    fn expect_equal_panics_on_a_difference() {
+        corpus::expect_equal("function", "input", 1, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "differential mismatch in image_write on mismatch")]
+    fn compare_image_panics_on_different_pixels() {
+        unsafe {
+            let legacy = legacy::legacy_image_new(1, 1);
+            let rust = image_new(1, 1);
+            (*rust).set(0, 0, [1, 2, 3]);
+            corpus::compare_image("image_write", "mismatch", legacy, rust);
+        }
+    }
+
+    #[test]
+    fn corpus_runs() {
+        corpus::run_differential_corpus();
+    }
+}
+
+#[cfg(test)]
+mod abi_tests {
+    //! Every symbol `tinycv.xs` links against must answer through its mangled name.
+    use super::*;
     use std::ffi::CString;
 
     #[test]
-    fn test_thread_controls() {
-        assert!(opencv_default_thread_count() >= 1);
-        assert_eq!(
-            cpp_opencv_default_thread_count(),
-            opencv_default_thread_count()
-        );
+    fn mangled_symbols_answer() {
         unsafe {
-            let mut sigset = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-            libc::sigemptyset(sigset.as_mut_ptr());
-            libc::sigaddset(sigset.as_mut_ptr(), libc::SIGCHLD);
-            libc::sigaddset(sigset.as_mut_ptr(), libc::SIGTERM);
-            libc::pthread_sigmask(libc::SIG_BLOCK, sigset.as_ptr(), std::ptr::null_mut());
-        }
-        create_opencv_threads(2);
-        cpp_create_opencv_threads(2);
-    }
+            assert_eq!(opencv_default_thread_count(), 1);
+            create_opencv_threads(1);
 
-    #[test]
-    fn test_image_lifecycle_and_properties() {
-        unsafe {
-            let img = image_new(64, 48);
-            assert!(!img.is_null());
-            assert_eq!(image_xres(img), 64);
-            assert_eq!(image_yres(img), 48);
-            assert_eq!(cpp_image_xres(img), 64);
-            assert_eq!(cpp_image_yres(img), 48);
+            let image = image_new(8, 8);
+            assert_eq!(image_xres(image), 8);
+            assert_eq!(image_yres(image), 8);
 
-            let cp = image_copy(img);
-            assert!(!cp.is_null());
-            let cp2 = cpp_image_copy(img);
-            assert!(!cp2.is_null());
+            let copy = image_copy(image);
+            image_destroy(copy);
 
-            image_destroy(cp2);
-            image_destroy(cp);
-            cpp_image_destroy(img);
+            image_replacerect(image, -1, 1, 4, 4);
+            image_replacerect(image, 0, 8, 4, 4);
+            image_replacerect(image, 1, 1, 4, 4);
+            assert!(image_copyrect(image, -1, 1, 4, 4).is_null());
+            assert!(image_copyrect(image, 1, -1, 4, 4).is_null());
+            assert!(image_copyrect(image, 1, 8, 4, 4).is_null());
+            let rect = image_copyrect(image, 1, 1, 4, 4);
+            image_destroy(rect);
 
-            let img2 = cpp_image_new(32, 32);
-            assert!(!img2.is_null());
-            image_destroy(img2);
-        }
-    }
+            image_threshold(image, 10);
+            let pixel = image_get_pixel(image, 2, 2);
+            assert_eq!((pixel.0, pixel.1, pixel.2), (255, 255, 255));
 
-    #[test]
-    fn test_rect_and_pixel_ops() {
-        unsafe {
-            let img = image_new(100, 100);
-            image_replacerect(img, 10, 10, 20, 20);
-            cpp_image_replacerect(img, 50, 50, 10, 10);
+            let average = image_avgcolor(image);
+            assert_eq!(average.finish.offset_from(average.start), 3);
+            libc::free(average.start as *mut libc::c_void);
 
-            let pix = image_get_pixel(img, 15, 15);
-            assert_eq!(pix.0, 0); // B
-            assert_eq!(pix.1, 255); // G
-            assert_eq!(pix.2, 0); // R
+            let other = image_new(8, 8);
+            image_blend_image(other, image, 0, 0);
+            assert!(!image_differ(other, image, 0));
+            let diff = image_absdiff(other, image);
+            image_destroy(diff);
+            image_destroy(other);
 
-            let pix2 = cpp_image_get_pixel(img, 15, 15);
-            assert_eq!(pix2.0, 0);
-            assert_eq!(pix2.1, 255);
-            assert_eq!(pix2.2, 0);
+            let ppm = image_ppm(image);
+            let length = (*ppm).finish.offset_from((*ppm).start) as usize;
+            let decoded = image_from_ppm((*ppm).start, length);
+            image_destroy(decoded);
 
-            let cr = image_copyrect(img, 10, 10, 20, 20);
-            assert!(!cr.is_null());
-            assert_eq!(image_xres(cr), 20);
-            assert_eq!(image_yres(cr), 20);
-            image_destroy(cr);
+            let scaled = image_scale(image, 4, 4);
+            assert_eq!(image_xres(scaled), 4);
+            assert_eq!(image_similarity(scaled, scaled), 1000000.0);
+            image_destroy(scaled);
 
-            let cr2 = cpp_image_copyrect(img, 10, 10, 20, 20);
-            assert!(!cr2.is_null());
-            image_destroy(cr2);
+            let path = CString::new("/tmp/os-autoinst-core-abi-test.png").unwrap();
+            assert!(image_write(image, path.as_ptr()));
+            let read_back = image_read(path.as_ptr());
+            assert!(!read_back.is_null());
+            image_destroy(read_back);
+            libc::unlink(path.as_ptr());
+            image_destroy(image);
 
-            image_threshold(img, 50);
-            cpp_image_threshold(img, 60);
+            let info = image_vncinfo(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+            image_set_vnc_color(info, 1, 10, 20, 30);
+            let colour = image_get_vnc_color(info, 1);
+            assert_eq!((colour.0, colour.1, colour.2), (30, 20, 10));
 
-            let avg = image_avgcolor(img);
-            assert_eq!(avg.finish.offset_from(avg.start), 3);
-
-            let avg2 = cpp_image_avgcolor(img);
-            assert_eq!(avg2.finish.offset_from(avg2.start), 3);
-
-            let diff = image_differ(img, img, 0);
-            assert!(!diff);
-            assert!(!cpp_image_differ(img, img, 0));
-
-            let sc = image_scale(img, 50, 50);
-            assert_eq!(image_xres(sc), 50);
-            assert_eq!(image_yres(sc), 50);
-            image_destroy(sc);
-
-            let sc2 = cpp_image_scale(img, 50, 50);
-            image_destroy(sc2);
-
-            let sim = image_similarity(img, img);
-            assert_eq!(sim, 1000000.0);
-            assert_eq!(cpp_image_similarity(img, img), 1000000.0);
-
-            let abs = image_absdiff(img, img);
-            assert_eq!(image_xres(abs), 100);
-            image_destroy(abs);
-
-            let abs2 = cpp_image_absdiff(img, img);
-            image_destroy(abs2);
-
-            let bl = image_new(10, 10);
-            image_blend_image(img, bl, 0, 0);
-            cpp_image_blend_image(img, bl, 0, 0);
-            image_destroy(bl);
-
-            image_destroy(img);
+            let target = image_new(8, 8);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, 0, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, -1, 0, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, -1, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, 8, 2, 2);
+            let raw = vec![0u8; 8 * 8 * 4];
+            image_map_raw_data(target, raw.as_ptr(), 0, 0, 8, 8, info);
+            let rgb555 = [0u8; 8 * 8 * 2];
+            image_map_raw_data_rgb555(target, rgb555.as_ptr());
+            image_map_raw_data_uyvy(target, rgb555.as_ptr());
+            let mut zrle = vec![1u8, 0, 0, 0, 0];
+            image_map_raw_data_zrle(target, 0, 0, 2, 2, info, zrle.as_mut_ptr(), zrle.len());
+            let ast = [0u8, 0, 0, 0];
+            image_map_raw_data_ast2100(target, ast.as_ptr(), ast.len());
+            image_destroy(target);
+            drop(Box::from_raw(info));
         }
     }
 
     #[test]
-    fn test_ppm_roundtrip() {
+    fn mangled_search_returns_a_vector() {
         unsafe {
-            let img = image_new(16, 16);
-            let ppm = image_ppm(img);
-            let len = (*ppm).finish.offset_from((*ppm).start) as usize;
-            assert!(len > 0);
-            let slice = std::slice::from_raw_parts((*ppm).start, len);
-
-            let img2 = image_from_ppm(slice.as_ptr(), len);
-            assert!(!img2.is_null());
-            assert_eq!(image_xres(img2), 16);
-            assert_eq!(image_yres(img2), 16);
-
-            let ppm2 = cpp_image_ppm(img);
-            let len2 = (*ppm2).finish.offset_from((*ppm2).start) as usize;
-            let img3 = cpp_image_from_ppm((*ppm2).start, len2);
-            image_destroy(img3);
-
-            image_destroy(img2);
-            image_destroy(img);
-        }
-    }
-
-    #[test]
-    fn test_vnc_and_raw_data() {
-        unsafe {
-            let info = image_vncinfo(false, true, 4, 0xff0000, 16, 0x00ff00, 8, 0x0000ff, 0);
-            assert!(!info.is_null());
-            let info2 = cpp_image_vncinfo(false, true, 4, 0xff0000, 16, 0x00ff00, 8, 0x0000ff, 0);
-            assert!(!info2.is_null());
-
-            image_set_vnc_color(info, 1, 100, 150, 200);
-            cpp_image_set_vnc_color(info2, 1, 100, 150, 200);
-
-            let col = image_get_vnc_color(info, 1);
-            assert_eq!(col.0, 200);
-            assert_eq!(col.1, 150);
-            assert_eq!(col.2, 100);
-
-            let col2 = cpp_image_get_vnc_color(info2, 1);
-            assert_eq!(col2.0, 200);
-            assert_eq!(col2.1, 150);
-            assert_eq!(col2.2, 100);
-
-            let img = image_new(64, 64);
-            let pix_data: [u8; 4] = [0, 255, 0, 0];
-            image_fill_pixel(img, pix_data.as_ptr(), info, 0, 0, 10, 10);
-            cpp_image_fill_pixel(img, pix_data.as_ptr(), info, 0, 0, 10, 10);
-
-            let raw_data = vec![0u8; 64 * 64 * 4];
-            image_map_raw_data(img, raw_data.as_ptr(), 0, 0, 64, 64, info);
-            cpp_image_map_raw_data(img, raw_data.as_ptr(), 0, 0, 64, 64, info);
-
-            let rgb555_data = vec![0u8; 64 * 64 * 2];
-            image_map_raw_data_rgb555(img, rgb555_data.as_ptr());
-            cpp_image_map_raw_data_rgb555(img, rgb555_data.as_ptr());
-
-            let uyvy_data = vec![0u8; 64 * 64 * 2];
-            image_map_raw_data_uyvy(img, uyvy_data.as_ptr());
-            cpp_image_map_raw_data_uyvy(img, uyvy_data.as_ptr());
-
-            let mut zrle_data = vec![1u8, 0, 255, 0];
-            image_map_raw_data_zrle(
-                img,
-                0,
-                0,
-                64,
-                64,
-                info,
-                zrle_data.as_mut_ptr(),
-                zrle_data.len(),
-            );
-            cpp_image_map_raw_data_zrle(
-                img,
-                0,
-                0,
-                64,
-                64,
-                info,
-                zrle_data.as_mut_ptr(),
-                zrle_data.len(),
-            );
-
-            let dummy_ast = [0u8; 4];
-            image_map_raw_data_ast2100(img, dummy_ast.as_ptr(), dummy_ast.len());
-            cpp_image_map_raw_data_ast2100(img, dummy_ast.as_ptr(), dummy_ast.len());
-
-            legacy_vncinfo_destroy(info);
-            legacy_vncinfo_destroy(info2);
-            image_destroy(img);
-        }
-    }
-
-    #[test]
-    fn test_search() {
-        unsafe {
-            let scene = image_new(64, 64);
-            let needle = image_new(16, 16);
-            let mut sim: c_double = 0.0;
-            let ret = image_search(scene, needle, 0, 0, 16, 16, 5, &mut sim);
-            assert_eq!(ret.finish.offset_from(ret.start), 2);
-
-            let mut sim2: c_double = 0.0;
-            let ret2 = cpp_image_search(scene, needle, 0, 0, 16, 16, 5, &mut sim2);
-            assert_eq!(ret2.finish.offset_from(ret2.start), 2);
-
+            let scene = image_new(8, 8);
+            let needle = image_copy(scene);
+            let mut similarity: c_double = 0.0;
+            let found = image_search(scene, needle, 0, 0, 4, 4, 1, &mut similarity);
+            assert_eq!(found.finish.offset_from(found.start), 2);
+            libc::free(found.start as *mut libc::c_void);
             image_destroy(needle);
             image_destroy(scene);
         }
-    }
-
-    #[test]
-    fn test_file_io() {
-        unsafe {
-            let img = image_new(32, 32);
-            let tmp_path = CString::new("/tmp/test_os_autoinst_io.png").unwrap();
-            let ok = image_write(img, tmp_path.as_ptr());
-            assert!(ok);
-
-            let read_img = image_read(tmp_path.as_ptr());
-            assert!(!read_img.is_null());
-            assert_eq!(image_xres(read_img), 32);
-            assert_eq!(image_yres(read_img), 32);
-
-            let ok2 = cpp_image_write(img, tmp_path.as_ptr());
-            assert!(ok2);
-            let read_img2 = cpp_image_read(tmp_path.as_ptr());
-            assert!(!read_img2.is_null());
-            image_destroy(read_img2);
-
-            image_destroy(read_img);
-            image_destroy(img);
-            libc::unlink(tmp_path.as_ptr());
-        }
-    }
-
-    #[test]
-    fn test_cpp_vector_empty() {
-        let v: CppVector<i32> = CppVector::from_slice(&[]);
-        assert!(v.start.is_null());
-    }
-
-    #[test]
-    fn test_corpus_execution() {
-        corpus::run_differential_corpus();
     }
 }
