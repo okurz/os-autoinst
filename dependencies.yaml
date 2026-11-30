@@ -79,6 +79,7 @@ build_base_requires:
 
 build_requires:
   '%build_base_requires':
+  cargo:
   cmake:
   ninja:
 
