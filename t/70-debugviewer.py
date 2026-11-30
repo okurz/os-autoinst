@@ -5,23 +5,26 @@
 import atexit
 import os
 import shutil
-import subprocess
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
 import time
+import tkinter as tk
 from pathlib import Path
 
 import pytest
-from PIL import Image
-
 from os_autoinst import debugviewer
+from PIL import Image
 
 
 def _start_xvfb() -> None:
+    xvfb = shutil.which("Xvfb")
+    if not xvfb:
+        pytest.fail("Xvfb is required for the debugviewer test")
     for number in range(99, 120):
-        socket = Path(f"/tmp/.X11-unix/X{number}")
+        socket = Path(f"/tmp/.X11-unix/X{number}")  # ruff: ignore[hardcoded-temp-file]
         if socket.exists():
             continue
-        process = subprocess.Popen(["Xvfb", f":{number}", "-screen", "0", "1024x768x24"])
+        process = subprocess.Popen([xvfb, f":{number}", "-screen", "0", "1024x768x24"])  # ruff: ignore[subprocess-without-shell-equals-true]
         atexit.register(process.terminate)
         for _ in range(100):
             if socket.exists():
@@ -35,11 +38,10 @@ def _start_xvfb() -> None:
 if not os.environ.get("DISPLAY"):
     if shutil.which("xvfb-run") and not os.environ.get("DEBUGVIEWER_UNDER_XVFB_RUN"):
         environment = dict(os.environ, DEBUGVIEWER_UNDER_XVFB_RUN="1")
-        sys.exit(
-            subprocess.run(
-                [shutil.which("xvfb-run"), "-a", sys.executable, "-m", "pytest", __file__], env=environment, check=False
-            ).returncode
-        )
+        xvfb_run = shutil.which("xvfb-run")
+        command = [xvfb_run, "-a", sys.executable, "-m", "pytest", __file__]
+        result = subprocess.run(command, env=environment, check=False)  # ruff: ignore[subprocess-without-shell-equals-true]
+        sys.exit(result.returncode)
     _start_xvfb()
 
 
@@ -71,7 +73,7 @@ def test_keystroke_exits_and_stops_refreshing(tmp_path: Path) -> None:
     viewer = debugviewer.DebugViewer(tmp_path / "last.png")
     scheduled: list[tuple[int, object]] = []
     viewer.root.after = lambda milliseconds, callback: scheduled.append((milliseconds, callback))  # type: ignore[method-assign]
-    assert viewer.root.bind("<Key>") != ""
+    assert viewer.root.bind("<Key>")
     viewer.running = False
     viewer.tick()
     assert scheduled == []
@@ -81,12 +83,10 @@ def test_keystroke_exits_and_stops_refreshing(tmp_path: Path) -> None:
 
 
 def test_viewer_accepts_existing_root(tmp_path: Path) -> None:
-    import tkinter
-
-    root = tkinter.Tk()
+    root = tk.Tk()
     viewer = debugviewer.DebugViewer(tmp_path / "last.png", root)
     assert viewer.root is root
-    viewer.root.after = lambda milliseconds, callback: None  # type: ignore[method-assign]
+    viewer.root.after = lambda *_: None  # type: ignore[method-assign]
     viewer.root.mainloop = lambda: None  # type: ignore[method-assign]
     viewer.run()
     viewer.root.destroy()
@@ -104,7 +104,8 @@ def test_main_runs_viewer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
         def __init__(self, path: Path) -> None:
             started.append(path)
 
-        def run(self) -> None:
+        @staticmethod
+        def run() -> None:
             started.append(Path("ran"))
 
     monkeypatch.setattr(debugviewer, "DebugViewer", Recorder)

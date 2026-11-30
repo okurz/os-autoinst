@@ -3,9 +3,8 @@
 """Tkinter based debug viewer replacing the OpenCV debugviewer binary."""
 
 import sys
-import tkinter
+import tkinter as tk
 from pathlib import Path
-from typing import Any
 
 from PIL import Image, ImageTk
 
@@ -15,6 +14,7 @@ REFRESH_MS = 300
 TITLE = "Display window"
 PLACEHOLDER_COLOR = "black"
 USAGE = " Usage: debugviewer qemuscreenshot/last.png"
+EXPECTED_ARGS = 2
 
 
 def fit(image: Image.Image) -> Image.Image:
@@ -34,12 +34,12 @@ def load_frame(path: Path) -> Image.Image:
 class DebugViewer:
     """Refresh the last frame every REFRESH_MS and quit on the first keystroke."""
 
-    def __init__(self, path: Path, root: tkinter.Tk | None = None) -> None:
+    def __init__(self, path: Path, root: tk.Tk | None = None) -> None:
         """Create the window and bind the exit keys."""
         self.path = path
-        self.root = root if root is not None else tkinter.Tk()
+        self.root = root if root is not None else tk.Tk()
         self.root.title(TITLE)
-        self.label = tkinter.Label(self.root)
+        self.label = tk.Label(self.root)
         self.label.pack()
         self.photo: ImageTk.PhotoImage | None = None
         self.running = True
@@ -57,7 +57,7 @@ class DebugViewer:
         if self.running:
             self.root.after(REFRESH_MS, self.tick)
 
-    def quit(self, _event: Any = None) -> None:
+    def quit(self, _event: object = None) -> None:
         """Stop the refresh loop and destroy the window."""
         self.running = False
         self.root.destroy()
@@ -71,7 +71,7 @@ class DebugViewer:
 def main(argv: list[str] | None = None) -> int:
     """Run the viewer for the single frame path given on the command line."""
     args = sys.argv if argv is None else argv
-    if len(args) != 2:
+    if len(args) != EXPECTED_ARGS:
         sys.stdout.write(f"{USAGE}\n")
         return -1
     DebugViewer(Path(args[1])).run()
