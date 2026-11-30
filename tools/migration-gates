@@ -264,8 +264,9 @@ package_gates() {
             ;;
         s4-qemu)
             package_gates s4f || return 1
-            python_coverage_for "python/os_autoinst/backend/qemu.py,python/os_autoinst/qemu/builder.py,python/os_autoinst/console/serial_screen.py" \
+            python_coverage_for "python/os_autoinst/backend/qemu.py,python/os_autoinst/backend/qemu_cmdline.py,python/os_autoinst/backend/qemu_migration.py,python/os_autoinst/backend/qemu_params.py,python/os_autoinst/backend/qemu_process.py,python/os_autoinst/backend/qemu_qmp.py,python/os_autoinst/backend/qemu_setup.py,python/os_autoinst/backend/qemu_snapshot.py,python/os_autoinst/qemu/builder.py,python/os_autoinst/console/serial_screen.py" \
                 t/82-qemu-builder.py t/83a-qemu-backend.py t/83b-qemu-backend-start.py \
+                t/83b2-qemu-backend-devices.py t/83b3-qemu-backend-lifecycle.py \
                 t/83c-qemu-backend-qmp.py t/83d-qemu-backend-snapshots.py \
                 t/83e-qemu-backend-plumbing.py t/83f-qemu-backend-consoles.py || return 1
             full_stack

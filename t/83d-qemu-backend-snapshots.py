@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from os_autoinst.backend import qemu as qemu_module
+from os_autoinst.backend import qemu_snapshot
 from os_autoinst.backend.qemu import QemuBackend
 from os_autoinst.console.base import Console
 from os_autoinst.console.registry import ConsoleRegistry
@@ -49,7 +50,7 @@ def test_save_storage_success_and_timeout(tmp_path, monkeypatch):
     backend = QemuBackend({"NAME": "testjob", "SAVE_STORAGE_TIMEOUT": 5})
     commands = []
     monkeypatch.setattr(qemu_module.osutils, "runcmd", lambda *args: commands.append(args) or 0)
-    monkeypatch.setattr(qemu_module.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_snapshot.time, "sleep", lambda _sec: None)
 
     job_replies = [[{"id": "job1"}], []]
     qmp = FakeQmpRouter({
@@ -94,7 +95,7 @@ def test_save_storage_success_and_timeout(tmp_path, monkeypatch):
 def test_save_snapshot_and_fallback(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     backend = QemuBackend()
-    monkeypatch.setattr(qemu_module.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_snapshot.time, "sleep", lambda _sec: None)
 
     snapshot_sync_calls = []
 
@@ -149,7 +150,7 @@ def test_save_snapshot_and_fallback(tmp_path, monkeypatch):
 
 def test_load_snapshot_variants(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(qemu_module.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_snapshot.time, "sleep", lambda _sec: None)
 
     # 1. Multifd (QEMU 9.1+)
     backend_multi = QemuBackend()
