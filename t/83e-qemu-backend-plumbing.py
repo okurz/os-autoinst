@@ -141,7 +141,6 @@ def test_close_pipes_branching():
     backend.close_pipes()
 
     # closeall forces super close_pipes
-    super_closed = []
     backend.expected_shutdown = False
     backend.close_pipes(_closeall=True)
 

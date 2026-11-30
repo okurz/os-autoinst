@@ -241,7 +241,7 @@ package_gates() {
                 t/82a-qemu-model.py t/82b-qemu-drive.py t/82c-qemu-proc-config.py \
                 t/82d-qemu-proc-images.py t/82e-qemu-qmp.py t/83-qemu-proc.py t/83a-qemu-backend.py \
                 t/83b-qemu-backend-start.py t/83c-qemu-backend-qmp.py t/83d-qemu-backend-snapshots.py \
-                t/83e-qemu-backend-plumbing.py || return 1
+                t/83e-qemu-backend-plumbing.py t/83f-qemu-backend-consoles.py || return 1
             full_stack
             ;;
         s4-svirt) style_gates && compile_gate && perl_tests "t/22-svirt.t t/29-backend-svirt.t" ;;

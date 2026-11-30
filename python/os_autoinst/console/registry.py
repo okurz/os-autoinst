@@ -9,6 +9,7 @@ import re
 from typing import TYPE_CHECKING
 
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
+from os_autoinst.console.serial_screen import SerialScreen
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
@@ -18,7 +19,10 @@ ERR_UNKNOWN_CLASS = "console class '{class_name}' for console '{name}' is not re
 ERR_LEGACY = "console '{name}' is still served by the legacy implementation"
 CONSOLE_IMPL_PREFIX = "OS_AUTOINST_IMPL_CONSOLE_"
 
-_CLASSES: dict[str, type[Console]] = {}
+_CLASSES: dict[str, type[Console]] = {
+    "consoles::serial_screen": SerialScreen,
+    "serial_screen": SerialScreen,
+}
 
 
 def register_console(class_name: str, console_class: type[Console]) -> None:
