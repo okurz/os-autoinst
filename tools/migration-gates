@@ -44,12 +44,12 @@ usage() {
 run() {
     local label=$1
     shift
-    printf '\n### %s\n$ %s\n' "$label" "$*" >>"$log_file"
+    printf '\n### %s\n$ %s\n' "$label" "$*" >> "$log_file"
     if [[ $dry_run == 1 ]]; then
         printf '  %-18s %s\n' "$label" "$*" >&3
         return 0
     fi
-    "$@" >>"$log_file" 2>&1
+    "$@" >> "$log_file" 2>&1
     local rc=$?
     ((rc == 0)) && return 0
     printf 'FAIL %-18s exit %d  (%s)\n' "$label" "$rc" "$log_file" >&2
@@ -58,7 +58,7 @@ run() {
 
 note() {
     printf '  %-18s %s\n' "${1}" "${2:-skipped}" >&3
-    printf '\n### %s\n%s\n' "$1" "${2:-skipped}" >>"$log_file"
+    printf '\n### %s\n%s\n' "$1" "${2:-skipped}" >> "$log_file"
 }
 
 style_gates() {
@@ -79,9 +79,9 @@ python_coverage() {
         note python-coverage "python/os_autoinst absent yet"
         return 0
     fi
-    run py-coverage python3 -m coverage run --branch --source=python/os_autoinst \
+    run py-coverage env PYTHONPATH=python python3 -m coverage run --branch --source=python/os_autoinst \
         -m pytest -q "${@:-t}" || return 1
-    run py-coverage-report python3 -m coverage report --branch --fail-under="$coverage_min"
+    run py-coverage-report python3 -m coverage report --fail-under="$coverage_min"
 }
 
 rust_gates() {
@@ -96,23 +96,23 @@ rust_gates() {
 
 rust_coverage() {
     local json=$log_dir/rust-coverage.json
-    if ! cargo llvm-cov --version >/dev/null 2>&1; then
+    if ! cargo llvm-cov --version > /dev/null 2>&1; then
         printf 'FAIL %-18s %s\n' rust-coverage "cargo-llvm-cov missing: cargo install cargo-llvm-cov" >&2
         return 1
     fi
-    if ! command -v jq >/dev/null 2>&1; then
+    if ! command -v jq > /dev/null 2>&1; then
         printf 'FAIL %-18s %s\n' rust-coverage "jq missing, needed to assert branch coverage" >&2
         return 1
     fi
     # openSUSE ships llvm-cov/llvm-profdata versioned (llvm-cov-23) while cargo-llvm-cov
     # looks for the unversioned names, so point it at what exists instead of requiring
     # symlinks; an explicit LLVM_COV/LLVM_PROFDATA always wins.
-    if [[ -z ${LLVM_COV:-} ]] && ! command -v llvm-cov >/dev/null 2>&1 &&
-        command -v llvm-cov-23 >/dev/null 2>&1; then
+    if [[ -z ${LLVM_COV:-} ]] && ! command -v llvm-cov > /dev/null 2>&1 \
+        && command -v llvm-cov-23 > /dev/null 2>&1; then
         export LLVM_COV=llvm-cov-23
     fi
-    if [[ -z ${LLVM_PROFDATA:-} ]] && ! command -v llvm-profdata >/dev/null 2>&1 &&
-        command -v llvm-profdata-23 >/dev/null 2>&1; then
+    if [[ -z ${LLVM_PROFDATA:-} ]] && ! command -v llvm-profdata > /dev/null 2>&1 \
+        && command -v llvm-profdata-23 > /dev/null 2>&1; then
         export LLVM_PROFDATA=llvm-profdata-23
     fi
     # Recorded decision D24: cargo-llvm-cov has no --fail-under-branches and measures no
@@ -127,9 +127,9 @@ rust_coverage() {
         | ($t.branches.count > 0)
           and ($t.lines.percent >= $min)
           and ($t.functions.percent >= $min)
-          and ($t.branches.percent >= $min)' "$json" >/dev/null 2>&1; then
+          and ($t.branches.percent >= $min)' "$json" > /dev/null 2>&1; then
         printf 'FAIL %-18s %s\n' rust-coverage \
-            "under ${coverage_min}%% or no branches measured: $(jq -c '.data[0].totals | {lines: .lines.percent, functions: .functions.percent, branches: .branches}' "$json" 2>/dev/null)" >&2
+            "under ${coverage_min}%% or no branches measured: $(jq -c '.data[0].totals | {lines: .lines.percent, functions: .functions.percent, branches: .branches}' "$json" 2> /dev/null)" >&2
         return 1
     fi
 }
@@ -238,9 +238,9 @@ fi
 mkdir -p "$log_dir"
 for package in "$@"; do
     log_file=$log_dir/$package.log
-    printf '=== %s %s\n' "$(date -Is)" "$package" >"$log_file"
+    printf '=== %s %s\n' "$(date -Is)" "$package" > "$log_file"
     if [[ $dry_run == 1 ]]; then echo "$package"; else printf '%-14s ' "$package"; fi
-    if package_gates "$package" >>"$log_file" 2>&1; then
+    if package_gates "$package" >> "$log_file" 2>&1; then
         echo PASS
     else
         echo "FAIL ($log_file)"
@@ -248,5 +248,8 @@ for package in "$@"; do
     fi
 done
 
-((failures == 0)) || { echo "$failures package(s) failed" >&2; exit 1; }
+((failures == 0)) || {
+    echo "$failures package(s) failed" >&2
+    exit 1
+}
 echo "all requested packages passed"
