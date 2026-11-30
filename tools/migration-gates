@@ -190,7 +190,7 @@ package_gates() {
         s2a | s2b)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t" || return 1
+            perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t t/73-tinycv-differential.t" || return 1
             rust_gates
             ;;
         s3)

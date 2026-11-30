@@ -1,0 +1,17 @@
+[package]
+name = "os-autoinst-core"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+
+[lib]
+name = "os_autoinst_core"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "tinycv-differential"
+path = "src/bin/differential.rs"
+
+[dependencies]
+libc = "0.2"
+png = "0.17"

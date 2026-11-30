@@ -87,13 +87,55 @@ add_custom_command(
 )
 
 # finally create the tinycv library
+add_library(tinycv_legacy SHARED
+    tinycv_legacy.cc
+    tinycv_ast2100.cc
+)
+target_link_libraries(tinycv_legacy PRIVATE opencv_core opencv_imgcodecs)
+target_include_directories(tinycv_legacy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(tinycv_legacy PRIVATE ${PRIVATE_COMPILE_OPTIONS} -fvisibility=hidden)
+target_link_options(tinycv_legacy PRIVATE "-Wl,-Bsymbolic")
+
+# implementation switch: one linked module, chosen at build time (a per-job switch cannot
+# change an already linked .so)
+set(OS_AUTOINST_IMPL_TINYCV "legacy" CACHE STRING "tinycv implementation: legacy (C++/OpenCV) or rust")
+set_property(CACHE OS_AUTOINST_IMPL_TINYCV PROPERTY STRINGS legacy rust)
+if (NOT OS_AUTOINST_IMPL_TINYCV MATCHES "^(legacy|rust)$")
+    message(FATAL_ERROR "Invalid OS_AUTOINST_IMPL_TINYCV: '${OS_AUTOINST_IMPL_TINYCV}'. Must be one of: legacy, rust")
+endif ()
+message(STATUS "tinycv implementation: ${OS_AUTOINST_IMPL_TINYCV}")
+
 add_library(tinycv MODULE
     tinycv.h
-    tinycv_ast2100.cc
-    tinycv_impl.cc
     "${PREPROCESSED_XS_FILE}"
 )
-target_link_libraries(tinycv PRIVATE opencv_core opencv_imgcodecs)
+
+if (OS_AUTOINST_IMPL_TINYCV STREQUAL "legacy")
+    target_sources(tinycv PRIVATE tinycv_ast2100.cc tinycv_impl.cc)
+    target_link_libraries(tinycv PRIVATE opencv_core opencv_imgcodecs)
+else ()
+    # Rust cdylib exporting the tinycv C ABI symbols (including the Itanium-mangled names
+    # tinycv.xs calls); tinycv.xs itself stays unmodified.
+    find_program(CARGO_PATH cargo)
+    if (NOT CARGO_PATH)
+        message(FATAL_ERROR "Unable to find cargo for OS_AUTOINST_IMPL_TINYCV=rust.")
+    endif ()
+    set(rust_target_dir "${CMAKE_CURRENT_SOURCE_DIR}/../rust/target")
+    set(rust_core_lib "${rust_target_dir}/debug/libos_autoinst_core.so")
+    add_custom_command(
+        COMMENT "Building Rust tinycv image core"
+        COMMAND "${CARGO_PATH}" build --offline
+                --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/../rust/Cargo.toml"
+                -p os-autoinst-core
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../rust/Cargo.toml"
+        OUTPUT "${rust_core_lib}"
+    )
+    add_custom_target(rust-image-core ALL DEPENDS "${rust_core_lib}")
+    add_dependencies(tinycv rust-image-core)
+    target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
+    set_target_properties(tinycv PROPERTIES BUILD_RPATH "${rust_target_dir}/debug;${CMAKE_CURRENT_BINARY_DIR}")
+endif ()
+
 target_include_directories(tinycv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PERL_INCLUDE_DIRECTORY}")
 target_compile_definitions(tinycv PRIVATE "-DVERSION=\"1.0\"" "-DXS_VERSION=\"1.0\"" "-D_LARGEFILE_SOURCE" "-D_FILE_OFFSET_BITS=64" "-DDETECTED_PERL_VERSION=\"${PERL_VERSION}\"")
 target_compile_options(tinycv PRIVATE ${PRIVATE_COMPILE_OPTIONS})
