@@ -24,7 +24,7 @@ exec 3>&2
 log_dir=local/059-gates
 dry_run=${GATES_DRY_RUN:-0}
 coverage_min=${COVERAGE_MIN:-100}
-full_stack_lock=local/059-full-stack.lock
+full_stack_lock="$HOME/local/059-full-stack.lock"
 log_file=
 failures=0
 
@@ -106,6 +106,8 @@ perl_coverage() {
         note perl-coverage "skipped (cover or Devel::Cover missing)"
         return 0
     fi
+    # D-20: a failed run leaves a partial database that invoke-tests would reuse.
+    run coverage-reset make coverage-reset || return 1
     run perl-coverage make coverage-codecovbash || return 1
     run perl-coverage-check tools/check-line-coverage build/cover_db/codecov.json || return 1
     return 0

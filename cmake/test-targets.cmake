@@ -223,7 +223,7 @@ if (COVER_PATH AND PROVE_PATH)
     add_custom_target(
         coverage-reset
         COMMENT "Resetting previously gathered Perl test suite coverage"
-        COMMAND rm -r "${CMAKE_CURRENT_BINARY_DIR}/cover_db"
+        COMMAND rm -rf "${CMAKE_CURRENT_BINARY_DIR}/cover_db"
     )
     add_custom_target(
         coverage
