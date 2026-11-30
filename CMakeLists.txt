@@ -310,3 +310,14 @@ add_custom_target(
     COMMENT "Formatting all source code"
     DEPENDS tidy-cpp tidy-python tidy-perl
 )
+
+# add target to build Rust workspace
+find_program(CARGO_PATH cargo)
+if (CARGO_PATH)
+    add_custom_target(
+        rust-workspace ALL
+        COMMENT "Building Rust workspace"
+        COMMAND "${CARGO_PATH}" build --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+endif ()

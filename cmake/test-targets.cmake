@@ -103,6 +103,20 @@ if (PYTEST_PATH)
     set_tests_properties(test-python-testsuite PROPERTIES PASS_REGULAR_EXPRESSION "test session starts")
 endif ()
 
+find_program(CARGO_PATH cargo)
+if (CARGO_PATH)
+    add_test(
+        NAME test-cargo-test
+        COMMAND "${CARGO_PATH}" test --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" --all-targets
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(
+        NAME test-cargo-clippy
+        COMMAND "${CARGO_PATH}" clippy --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" --all-targets -- -D warnings
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+endif ()
+
 find_program(SHELLCHECK_PATH shellcheck)
 if (SHELLCHECK_PATH)
     add_test(
