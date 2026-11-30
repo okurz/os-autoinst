@@ -16,12 +16,13 @@ chdir "$Bin/..";
 my $width = 64;
 my $height = 48;
 my $frames = 30;
+my $frame_size = $width * $height;
 my $rust = path($ENV{OS_AUTOINST_RUST_VIDEOENCODER} // 'rust/target/debug/videoencoder')->to_abs;
-$rust = path("$ENV{CARGO_TARGET_DIR}/debug/videoencoder") unless -x $rust;
-BAIL_OUT "rust videoencoder not built, run cargo build" unless -x $rust;
+$rust = path($ENV{CARGO_TARGET_DIR} . '/debug/videoencoder') unless -x $rust;
+BAIL_OUT 'rust videoencoder not built, run cargo build' unless -x $rust;
 my $candidate = path($ENV{OS_AUTOINST_LEGACY_VIDEOENCODER} // 'videoencoder')->to_abs;
 my $legacy = -x $candidate && qx{ldd $candidate 2>/dev/null} =~ /libtheora/ ? $candidate : undef;
-our ($rust_latency, $legacy_latency) = (0, 0);
+my ($rust_latency, $legacy_latency) = (0, 0);
 diag $legacy ? "comparing against legacy $legacy" : 'no legacy binary present, comparing against recorded legacy numbers';
 
 sub ppm ($index) {
@@ -70,8 +71,11 @@ sub gray_pixels ($file) {
 
 sub mean_abs_diff ($left, $right) {
     my $count = length $left < length $right ? length $left : length $right;
+    return 0 unless $count;
+    my @left = unpack 'C*', substr $left, 0, $count;
+    my @right = unpack 'C*', substr $right, 0, $count;
     my $sum = 0;
-    $sum += abs(ord(substr $left, $_, 1) - ord(substr $right, $_, 1)) for 0 .. $count - 1;
+    $sum += abs $left[$_] - $right[$_] for 0 .. $#left;
     return $sum / $count;
 }
 
@@ -87,7 +91,8 @@ subtest 'changing frames keep frame count, duration and picture' => sub {
     my $rust_duration = duration($rust_out);
     is $rust_duration, 1.291667, 'rust video lasts 31 frames at 24 fps including the repeated tail';
     my $rust_pixels = gray_pixels($rust_out);
-    is length($rust_pixels) / ($width * $height), 31, 'decoded pixel stream holds 31 frames';
+    my $decoded = length $rust_pixels;
+    is $decoded / $frame_size, 31, 'decoded pixel stream holds 31 frames';
 
     return unless $legacy;
     my $legacy_out = path($dir, 'legacy.ogv');
@@ -106,7 +111,8 @@ subtest 'repeated frames keep the recorded duration' => sub {
     my $rust_duration = duration($rust_out);
     is $rust_duration, 1.291667, 'held frames still advance the clock to the legacy duration';
     my $rust_pixels = gray_pixels($rust_out);
-    is length($rust_pixels) / ($width * $height), 31, 'held frames are encoded instead of dropped';
+    my $decoded = length $rust_pixels;
+    is $decoded / $frame_size, 31, 'held frames are encoded instead of dropped';
 
     return unless $legacy;
     my $legacy_out = path($dir, 'legacy-held.ogv');
