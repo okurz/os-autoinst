@@ -13,15 +13,17 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import tempfile
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from os_autoinst import log, osutils
 from os_autoinst.backend.errors import ERR_KEY_EVENT_QUEUE_FULL, BackendError
 from os_autoinst.qemu.builder import QemuBuilder, is_arm, is_ppc, is_s390x, is_x86
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
 OVMF_LOCATIONS = (
     "/usr/share/qemu/ovmf-x86_64-ms-4m-code.bin",
@@ -33,6 +35,7 @@ OVMF_LOCATIONS = (
 EDID_DEVICES = frozenset({"VGA", "virtio-vga", "virtio-vga-gl", "virtio-gpu-pci", "bochs-display", "virtio-gpu"})
 _LEGACY_VGA_DEVICES = {"virtio": "virtio-vga", "qxl": "qxl-vga", "cirrus": "cirrus-vga", "std": "VGA"}
 _VERSION = re.compile(r"[0-9]+(?:[.][0-9]+)+")
+_TPM2_VERSION = Decimal("2.0")
 
 
 def find_ovmf(locations: Iterable[str] = OVMF_LOCATIONS) -> str | None:
@@ -44,7 +47,7 @@ def find_ovmf(locations: Iterable[str] = OVMF_LOCATIONS) -> str | None:
 
 
 def version_key(version: str) -> tuple[int, ...]:
-    """Comparable key for the dotted version strings QEMU reports."""
+    """Return a comparable key for the dotted version strings QEMU reports."""
     match = _VERSION.search(version)
     if not match:
         return ()
@@ -81,14 +84,14 @@ def virtio_console_names(variables: Mapping[str, object]) -> list[str]:
 
 
 def virtio_console_fifo_names(variables: Mapping[str, object]) -> list[str]:
-    """The `.in`/`.out` fifo names of all virtio consoles."""
+    """Return the `.in`/`.out` fifo names of all virtio consoles."""
     return [f"{name}.{direction}" for name in virtio_console_names(variables) for direction in ("in", "out")]
 
 
 def console_fifo(name: str) -> None:
     """Replace an existing fifo or file at `name` by a fresh fifo."""
     try:
-        os.unlink(name)
+        Path(name).unlink()
     except FileNotFoundError:
         pass
     except OSError as error:
@@ -109,7 +112,7 @@ def delete_virtio_console_fifos(variables: Mapping[str, object]) -> None:
     """Remove the virtio console fifos, warning about everything but a missing file."""
     for name in virtio_console_fifo_names(variables):
         try:
-            os.unlink(name)
+            Path(name).unlink()
         except FileNotFoundError:
             pass
         except OSError as error:
@@ -123,10 +126,8 @@ def qemu_params_ofw(builder: QemuBuilder, variables: dict[str, object], xres: in
     return True
 
 
-def graphics_backend_params(
-    variables: Mapping[str, object], xres: int, yres: int
-) -> list[tuple[str, str]]:
-    """The `-device`/`-display` arguments `_set_graphics_backend` adds."""
+def graphics_backend_params(variables: Mapping[str, object], xres: int, yres: int) -> list[tuple[str, str]]:
+    """Return the `-device`/`-display` arguments `_set_graphics_backend` adds."""
     device = None
     options = ""
     if variables.get("QEMU_VIDEO_DEVICE"):
@@ -169,11 +170,22 @@ def tpm_setup(
         return False
     tpm = variables["QEMUTPM"]
     tpm_name = variables.get("WORKER_INSTANCE") if tpm == "instance" else tpm
-    path = Path(f"{variables.get('QEMUTPM_PATH_PREFIX') or '/tmp/mytpm'}{tpm_name}")
+    path_prefix = variables.get("QEMUTPM_PATH_PREFIX") or f"{tempfile.gettempdir()}/mytpm"
+    path = Path(f"{path_prefix}{tpm_name}")
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     socket = path / "swtpm-sock"
-    args = ["swtpm", "socket", "--tpmstate", f"dir={path}", "--ctrl", f"type=unixio,path={socket}", "--log", "level=20", "-d"]
+    args = [
+        "swtpm",
+        "socket",
+        "--tpmstate",
+        f"dir={path}",
+        "--ctrl",
+        f"type=unixio,path={socket}",
+        "--log",
+        "level=20",
+        "-d",
+    ]
     if _is_tpm2(variables.get("QEMUTPM_VER")):
         args.append("--tpm2")
     run(*args)
@@ -192,13 +204,13 @@ def tpm_setup(
 
 def _is_tpm2(version: object) -> bool:
     try:
-        return float(str(version if version is not None else "2.0")) == 2.0
-    except ValueError:
+        return Decimal(str(version if version is not None else "2.0")) == _TPM2_VERSION
+    except InvalidOperation:
         return False
 
 
 def parse_qemu_version(output: str) -> str:
-    """The version `determine_qemu_version` logs, empty when QEMU prints none."""
+    """Return the version `determine_qemu_version` logs, empty when QEMU prints none."""
     match = _VERSION.search(output)
     return match.group(0) if match else ""
 

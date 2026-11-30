@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # ruff: file-ignore[undocumented-public-function, undocumented-public-class]
+import tempfile
 from pathlib import Path
 
 import pytest
 from os_autoinst.backend import qemu
 from os_autoinst.backend import qemu as qemu_module
 from os_autoinst.qemu.builder import QemuBuilder
+
+TPM_PATH = str(Path(tempfile.gettempdir()) / "tpmX")
 
 
 @pytest.fixture
@@ -20,7 +23,7 @@ def warnings(monkeypatch):
 @pytest.fixture
 def diagnostics(monkeypatch):
     collected = []
-    monkeypatch.setattr(qemu_module.log, "diag", lambda text: collected.append(text))
+    monkeypatch.setattr(qemu_module.log, "diag", collected.append)
     return collected
 
 
@@ -30,7 +33,7 @@ def test_find_ovmf_returns_the_first_existing_image(tmp_path):
     present.write_text("ovmf")
     assert qemu.find_ovmf([missing, str(present)]) == str(present)
     assert qemu.find_ovmf([missing]) is None
-    assert qemu.find_ovmf() in (None, *qemu.OVMF_LOCATIONS)
+    assert qemu.find_ovmf() in {None, *qemu.OVMF_LOCATIONS}
 
 
 def test_version_helpers():
@@ -40,7 +43,7 @@ def test_version_helpers():
     assert qemu.requires_audiodev("4.2")
     assert not qemu.requires_audiodev("4.1.1")
     assert qemu.parse_qemu_version("QEMU emulator version 8.2.2 (openSUSE)") == "8.2.2"
-    assert qemu.parse_qemu_version("qemu without a version") == ""
+    assert not qemu.parse_qemu_version("qemu without a version")
 
 
 def test_audio_capture_payloads_carry_the_audiodev_id_qemu_requires():
@@ -75,7 +78,16 @@ def test_virtio_console_names_follow_the_variable(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     qemu.create_virtio_console_fifos(variables)
     created = sorted(path.name for path in tmp_path.iterdir())
-    assert created == ["virtio_console.in", "virtio_console.out", "virtio_console1.in", "virtio_console1.out", "virtio_console2.in", "virtio_console2.out", "virtio_console_user.in", "virtio_console_user.out"]
+    assert created == [
+        "virtio_console.in",
+        "virtio_console.out",
+        "virtio_console1.in",
+        "virtio_console1.out",
+        "virtio_console2.in",
+        "virtio_console2.out",
+        "virtio_console_user.in",
+        "virtio_console_user.out",
+    ]
     qemu.delete_virtio_console_fifos(variables)
     assert list(tmp_path.iterdir()) == []
     qemu.delete_virtio_console_fifos(variables)
@@ -108,7 +120,7 @@ def test_console_fifo_reports_failures(tmp_path, warnings, monkeypatch):
     assert "Could not unlink existing pipe" in warnings[0][0]
     assert "Failed to create pipe" in warnings[1][0]
 
-    monkeypatch.setattr(qemu_module.os, "unlink", lambda path: (_ for _ in ()).throw(OSError(5, "Input/output error")))
+    monkeypatch.setattr(qemu_module.os, "unlink", lambda _path: (_ for _ in ()).throw(OSError(5, "Input/output error")))
     qemu.delete_virtio_console_fifos({"VIRTIO_CONSOLE": 1})
     assert all("Could not unlink " in warning[0] for warning in warnings[2:])
 
@@ -126,17 +138,29 @@ def test_qemu_params_ofw_sets_the_machine_and_resolution():
 @pytest.mark.parametrize(
     ("variables", "expected", "expected_warning"),
     [
-        ({"QEMU_VIDEO_DEVICE": "virtio-vga-gl", "QEMUVGA": "std"}, ["device", "virtio-vga-gl,edid=on,xres=1024,yres=768"], "Both QEMUVGA and QEMU_VIDEO_DEVICE"),
+        (
+            {"QEMU_VIDEO_DEVICE": "virtio-vga-gl", "QEMUVGA": "std"},
+            ["device", "virtio-vga-gl,edid=on,xres=1024,yres=768"],
+            "Both QEMUVGA and QEMU_VIDEO_DEVICE",
+        ),
         ({"QEMUVGA": "virtio"}, ["device", "virtio-vga,edid=on,xres=1024,yres=768"], "QEMUVGA is deprecated"),
         ({"QEMUVGA": "qxl"}, ["device", "qxl-vga"], "QEMUVGA is deprecated"),
         ({"QEMUVGA": "cirrus"}, ["device", "cirrus-vga"], "QEMUVGA is deprecated"),
         ({"QEMUVGA": "std"}, ["device", "VGA,edid=on,xres=1024,yres=768"], "QEMUVGA is deprecated"),
         ({"QEMUVGA": "unknown"}, ["device", "VGA,edid=on,xres=1024,yres=768"], "QEMUVGA is deprecated"),
-        ({"QEMU_OVERRIDE_VIDEO_DEVICE_AARCH64": 1}, ["device", "VGA,edid=on,xres=1024,yres=768"], "QEMU_OVERRIDE_VIDEO_DEVICE_AARCH64 is deprecated"),
+        (
+            {"QEMU_OVERRIDE_VIDEO_DEVICE_AARCH64": 1},
+            ["device", "VGA,edid=on,xres=1024,yres=768"],
+            "QEMU_OVERRIDE_VIDEO_DEVICE_AARCH64 is deprecated",
+        ),
         ({"ARCH": "aarch64"}, ["device", "virtio-gpu-pci,edid=on,xres=1024,yres=768"], None),
         ({"ARCH": "s390x"}, ["device", "virtio-gpu,edid=on,xres=1024,yres=768"], None),
         ({"ARCH": "x86_64"}, ["device", "VGA,edid=on,xres=1024,yres=768"], None),
-        ({"ARCH": "x86_64", "QEMU_VIDEO_DEVICE": "bochs-display", "QEMU_VIDEO_DEVICE_OPTIONS": "vgamem_mb=16"}, ["device", "bochs-display,edid=on,xres=1024,yres=768,vgamem_mb=16"], None),
+        (
+            {"ARCH": "x86_64", "QEMU_VIDEO_DEVICE": "bochs-display", "QEMU_VIDEO_DEVICE_OPTIONS": "vgamem_mb=16"},
+            ["device", "bochs-display,edid=on,xres=1024,yres=768,vgamem_mb=16"],
+            None,
+        ),
     ],
 )
 def test_graphics_backend_matches_the_perl_selection(variables, expected, expected_warning, warnings):
@@ -158,7 +182,12 @@ def test_graphics_backend_enables_egl_for_virtio_vga_gl():
 def test_tpm_setup_creates_the_state_directory_and_the_device(tmp_path):
     commands = []
     builder = QemuBuilder()
-    variables = {"QEMUTPM": "instance", "WORKER_INSTANCE": "3", "QEMUTPM_PATH_PREFIX": f"{tmp_path}/tpm", "ARCH": "x86_64"}
+    variables = {
+        "QEMUTPM": "instance",
+        "WORKER_INSTANCE": "3",
+        "QEMUTPM_PATH_PREFIX": f"{tmp_path}/tpm",
+        "ARCH": "x86_64",
+    }
     (tmp_path / "tpm3").mkdir()
     (tmp_path / "tpm3" / "stale").write_text("old")
     assert qemu.tpm_setup(builder, variables, run=lambda *args: commands.append(args) or 0)
@@ -191,14 +220,26 @@ def test_tpm_setup_creates_the_state_directory_and_the_device(tmp_path):
 @pytest.mark.parametrize(
     ("variables", "expected_device", "expected_tpm2"),
     [
-        ({"QEMUTPM": "/tmp/tpmX", "ARCH": "ppc64le"}, ["-device", "tpm-spapr,tpmdev=tpm0", "-device", "spapr-vscsi,id=scsi9,reg=0x00002000"], True),
-        ({"QEMUTPM": "/tmp/tpmX", "ARCH": "riscv64", "QEMUTPM_VER": "1.2"}, ["-device", "tpm-tis-device,tpmdev=tpm0"], False),
-        ({"QEMUTPM": "/tmp/tpmX", "QEMUTPM_VER": "not-a-version"}, ["-device", "tpm-tis-device,tpmdev=tpm0"], False),
+        (
+            {"QEMUTPM": TPM_PATH, "ARCH": "ppc64le"},
+            ["-device", "tpm-spapr,tpmdev=tpm0", "-device", "spapr-vscsi,id=scsi9,reg=0x00002000"],
+            True,
+        ),
+        (
+            {"QEMUTPM": TPM_PATH, "ARCH": "riscv64", "QEMUTPM_VER": "1.2"},
+            ["-device", "tpm-tis-device,tpmdev=tpm0"],
+            False,
+        ),
+        ({"QEMUTPM": TPM_PATH, "QEMUTPM_VER": "not-a-version"}, ["-device", "tpm-tis-device,tpmdev=tpm0"], False),
     ],
 )
-def test_tpm_setup_selects_the_device_per_architecture(variables, expected_device, expected_tpm2, tmp_path, monkeypatch):
+def test_tpm_setup_selects_the_device_per_architecture(
+    variables, expected_device, expected_tpm2, tmp_path, monkeypatch
+):
     commands = []
-    monkeypatch.setattr(qemu_module, "osutils", type("Osutils", (), {"runcmd": staticmethod(lambda *args: commands.append(args) or 0)}))
+    monkeypatch.setattr(
+        qemu_module, "osutils", type("Osutils", (), {"runcmd": staticmethod(lambda *args: commands.append(args) or 0)})
+    )
     builder = QemuBuilder()
     path = Path(variables["QEMUTPM"])
 
