@@ -12,6 +12,7 @@ use OpenQA::Test::TimeLimit '5';
 use File::Temp qw(tempdir);
 use Cpanel::JSON::XS ();
 use Socket;
+use Test::Warnings qw(warnings :report_warnings);
 
 use myjsonrpc;
 
