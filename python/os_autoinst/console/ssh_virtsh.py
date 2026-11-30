@@ -1,0 +1,408 @@
+# Copyright SUSE LLC
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""SSH virsh console and SUT serial console mirroring consoles/sshVirtsh.pm and sshVirtshSUT.pm."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+from typing import override
+
+from os_autoinst import log
+from os_autoinst.backend.errors import BackendError
+from os_autoinst.console.base import Console
+from os_autoinst.console.ssh_screen import SshScreen
+
+DEFAULT_SSH_PORT = 22
+DEFAULT_SERIAL_PORT = 1
+DEFAULT_SERIAL_DEVICE = "console"
+DEFAULT_PROMPT_PATTERN = r"[#$]\s*$"
+MIN_CMD_OUTPUT_PARTS = 3
+
+
+class SshVirtshError(BackendError):
+    """Raised on sshVirtsh console operations errors."""
+
+
+class DomainXml:
+    """Builder for libvirt domain XML configurations."""
+
+    def __init__(
+        self,
+        name: str,
+        params: dict[str, object] | None = None,
+    ) -> None:
+        """Initialize domain XML with core parameters."""
+        p = params or {}
+        self.name = name
+        self.vmm_family = str(p.get("vmm_family", "kvm"))
+        self.vmm_type = str(p.get("vmm_type", "hvm"))
+        self.arch = str(p.get("arch", "x86_64"))
+        raw_mem = p.get("memory", 1024)
+        self.memory = int(raw_mem) if raw_mem is not None else 1024
+        raw_vcpu = p.get("vcpu", 1)
+        self.vcpu = int(raw_vcpu) if raw_vcpu is not None else 1
+        self.devices: list[str] = [
+            "<emulator>/usr/bin/qemu-system-x86_64</emulator>",
+        ]
+
+    def add_pty(self, port: int = 0) -> None:
+        """Add PTY console device."""
+        self.devices.append(f"<console type='pty'><target type='serial' port='{port}'/></console>")
+
+    def add_vnc(self, password: str | None = None) -> None:
+        """Add VNC graphics device."""
+        pw_attr = f" passwd='{password}'" if password else ""
+        self.devices.append(f"<graphics type='vnc' port='-1' autoport='yes'{pw_attr}/>")
+
+    def add_disk(
+        self,
+        file_path: str = "/var/lib/libvirt/images/disk.qcow2",
+        dev: str = "vda",
+    ) -> None:
+        """Add disk device."""
+        self.devices.append(
+            f"<disk type='file' device='disk'><driver name='qemu' type='qcow2'/>"
+            f"<source file='{file_path}'/><target dev='{dev}' bus='virtio'/></disk>"
+        )
+
+    def add_interface(self, mac: str | None = None) -> None:
+        """Add user network interface."""
+        mac_tag = f"<mac address='{mac}'/>" if mac else ""
+        self.devices.append(f"<interface type='user'>{mac_tag}<model type='virtio'/></interface>")
+
+    def to_string(self) -> str:
+        """Render the full XML string."""
+        devs = "\n    ".join(self.devices)
+        return (
+            f"<domain type='{self.vmm_family}'>\n"
+            f"  <name>{self.name}</name>\n"
+            f"  <memory unit='MiB'>{self.memory}</memory>\n"
+            f"  <vcpu>{self.vcpu}</vcpu>\n"
+            f"  <os><type arch='{self.arch}'>{self.vmm_type}</type></os>\n"
+            f"  <devices>\n    {devs}\n  </devices>\n"
+            f"</domain>"
+        )
+
+
+class SshVirtsh(Console):
+    """Hypervisor virsh console management object."""
+
+    def __init__(
+        self,
+        testapi_console: str = "svirt",
+        args: dict[str, object] | None = None,
+        *,
+        backend: object = None,
+        variables: dict[str, object] | None = None,
+    ) -> None:
+        """Create an SshVirtsh console."""
+        vars_dict = variables or {}
+        super().__init__(testapi_console, args, backend=backend, variables=vars_dict)
+        self.variables = vars_dict
+        raw_instance = vars_dict.get("VIRSH_INSTANCE", 1)
+        self.instance = int(raw_instance) if raw_instance is not None else 1
+        self.name = str(self.args.get("name") or f"openQA-SUT-{self.instance}")
+        self.vmm_family = str(vars_dict.get("VIRSH_VMM_FAMILY", "kvm"))
+        self.vmm_type = str(vars_dict.get("VIRSH_VMM_TYPE", "hvm"))
+        self.vmm_firmware = str(vars_dict.get("VIRSH_VMM_FIRMWARE", "efi"))
+        self.vnc_stalls_disabled = False
+        self.ssh_credentials: dict[str, dict[str, object]] = {}
+        self.fifo_in: Path | None = None
+        self.fifo_out: Path | None = None
+        self.domainxml: DomainXml | None = None
+        self._init_ssh(self.args)
+
+    @staticmethod
+    def ssh_port(args: dict[str, object]) -> int:
+        """Return SSH port from args defaulting to 22, ignoring SUT_SSH_PORT."""
+        port = args.get("port", DEFAULT_SSH_PORT)
+        return int(port) if port is not None else DEFAULT_SSH_PORT
+
+    def _init_ssh(self, args: dict[str, object]) -> None:
+        """Initialize SSH credentials for the hypervisor host."""
+        hostname = args.get("hostname") or self.variables.get("VIRSH_HOSTNAME")
+        if not hostname:
+            msg = "we need a hostname to ssh to"
+            raise SshVirtshError(msg)
+        username = args.get("username") or self.variables.get("VIRSH_USERNAME", "root")
+        password = args.get("password") or self.variables.get("VIRSH_PASSWORD")
+        self.ssh_credentials = {
+            "default": {
+                "hostname": str(hostname),
+                "username": str(username),
+                "password": str(password) if password is not None else "",
+            }
+        }
+        if self.vmm_family == "vmware":
+            vm_host = self.variables.get("VMWARE_HOST")
+            vm_pass = self.variables.get("VMWARE_PASSWORD")
+            if not vm_host:
+                msg = "Need variable VMWARE_HOST"
+                raise SshVirtshError(msg)
+            if not vm_pass:
+                msg = "Need variable VMWARE_PASSWORD"
+                raise SshVirtshError(msg)
+            self.ssh_credentials["sshVMwareServer"] = {
+                "hostname": str(vm_host),
+                "username": "root",
+                "password": str(vm_pass),
+            }
+
+    def get_ssh_credentials(self, domain: str = "default") -> dict[str, object]:
+        """Return credentials for given domain."""
+        dom = domain or "default"
+        if dom not in self.ssh_credentials:
+            msg = f"Unknown ssh credentials domain {dom}"
+            raise SshVirtshError(msg)
+        return dict(self.ssh_credentials[dom])
+
+    def disable_vnc_stalls(self) -> int:
+        """Disable VNC stalls detection on expected disconnects."""
+        self.vnc_stalls_disabled = True
+        return 0
+
+    @property
+    def console_mode(self) -> str:
+        """Configured VIRSH_CONSOLE mode: ssh, virsh, or network."""
+        mode = self.args.get("mode") or self.variables.get("VIRSH_CONSOLE_MODE", "virsh")
+        return str(mode).lower()
+
+    def create_fifos(self, target_dir: Path | str | None = None) -> tuple[Path, Path]:
+        """Create input and output fifos for virsh console piping."""
+        base_dir = Path(target_dir) if target_dir is not None else Path(tempfile.gettempdir())
+        base_dir.mkdir(parents=True, exist_ok=True)
+        in_path = base_dir / f"{self.name}-in.fifo"
+        out_path = base_dir / f"{self.name}-out.fifo"
+        self.cleanup_fifos()
+        os.mkfifo(in_path)
+        os.mkfifo(out_path)
+        self.fifo_in = in_path
+        self.fifo_out = out_path
+        return in_path, out_path
+
+    def cleanup_fifos(self) -> None:
+        """Remove created fifos if present."""
+        for path in (self.fifo_in, self.fifo_out):
+            if path is not None and path.exists():
+                path.unlink()
+        self.fifo_in = None
+        self.fifo_out = None
+
+    def detect_prompt(
+        self,
+        screen: object,
+        prompt: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, object] | str:
+        """Wait for console prompt detection."""
+        pattern = prompt or str(self.variables.get("VIRSH_CONSOLE_PROMPT", DEFAULT_PROMPT_PATTERN))
+        read_until = getattr(screen, "read_until", None)
+        if callable(read_until):
+            return read_until(pattern, timeout)
+        return {"matched": 0, "string": ""}
+
+    def _init_xml(self) -> DomainXml:
+        """Initialize domain XML configuration."""
+        xml_builder = DomainXml(
+            self.name,
+            {
+                "vmm_family": self.vmm_family,
+                "vmm_type": self.vmm_type,
+                "arch": str(self.variables.get("ARCH", "x86_64")),
+                "memory": self.variables.get("QEMURAM", 1024),
+                "vcpu": self.variables.get("QEMUCPUS", 1),
+            },
+        )
+        self.domainxml = xml_builder
+        return xml_builder
+
+    def _get_xml(self) -> DomainXml:
+        if self.domainxml is None:
+            self._init_xml()
+        return self.domainxml
+
+    def add_pty(self, args: dict[str, object] | None = None) -> None:
+        """Add PTY console device to domain XML."""
+        port = int((args or {}).get("port", 0))
+        self._get_xml().add_pty(port=port)
+
+    def add_vnc(self, args: dict[str, object] | None = None) -> None:
+        """Add VNC graphics device to domain XML."""
+        pw = (args or {}).get("password")
+        self._get_xml().add_vnc(password=str(pw) if pw is not None else None)
+
+    def add_disk(self, args: dict[str, object] | None = None) -> None:
+        """Add disk device to domain XML."""
+        src = (args or {}).get("file", "/var/lib/libvirt/images/disk.qcow2")
+        dev = (args or {}).get("dev", "vda")
+        self._get_xml().add_disk(file_path=str(src), dev=str(dev))
+
+    def add_interface(self, args: dict[str, object] | None = None) -> None:
+        """Add network interface to domain XML."""
+        mac = (args or {}).get("mac", self.variables.get("VIRSH_MAC"))
+        self._get_xml().add_interface(mac=str(mac) if mac is not None else None)
+
+    def domain_xml_string(self) -> str:
+        """Return the current domain XML rendered as a string."""
+        return self._get_xml().to_string()
+
+    def run_cmd(self, cmd: str, domain: str = "default", **kwargs: object) -> object:
+        """Run command on hypervisor host via backend."""
+        creds = self.get_ssh_credentials(domain)
+        backend = self.backend
+        if backend is not None and hasattr(backend, "run_ssh_cmd"):
+            return backend.run_ssh_cmd(cmd, **creds, **kwargs)
+        return 0
+
+    def run_cmd_retrying_on_timeouts(self, command: str, *args: object, **kwargs: object) -> object:
+        """Run command, retrying if timeout occurs."""
+        attempts = int(self.variables.get("SVIRT_ASSET_DOWNLOAD_ATTEMPTS", 1))
+        attempt = 1
+        while True:
+            try:
+                return self.run_cmd(command, *args, **kwargs)
+            except Exception as exc:
+                if attempt >= attempts or "LIBSSH2_ERROR_TIMEOUT" not in str(exc):
+                    raise
+                attempt += 1
+                log.diag(f"Retrying '{command}' after running into timeout (attempt {attempt} of {attempts})")
+
+    def get_cmd_output(self, cmd: str, args: dict[str, object] | None = None) -> object:
+        """Run command and return output."""
+        params = args or {}
+        dom = str(params.get("domain", "default"))
+        backend = self.backend
+        if backend is not None and hasattr(backend, "run_ssh_cmd"):
+            creds = self.get_ssh_credentials(dom)
+            ret = backend.run_ssh_cmd(cmd, **creds, timeout=params.get("timeout"), wantarray=True)
+            if isinstance(ret, (list, tuple)) and len(ret) >= MIN_CMD_OUTPUT_PARTS:
+                stdout, stderr = ret[1], ret[2]
+                return [stdout, stderr] if params.get("wantarray") else stdout
+            return [ret, ""] if params.get("wantarray") else ret
+        return ["", ""] if params.get("wantarray") else ""
+
+    def attach_to_running(self, args: object = None) -> None:
+        """Attach to an already running VM."""
+        name = args.get("name") if isinstance(args, dict) else args
+        if name:
+            self.name = str(name)
+        backend = self.backend
+        if backend is not None and hasattr(backend, "start_serial_grab"):
+            backend.start_serial_grab(self.name)
+        stop_vm_arg = args.get("stop_vm") if isinstance(args, dict) else False
+        if not stop_vm_arg:
+            self.variables["SVIRT_KEEP_VM_RUNNING"] = 1
+
+    def stop_vm(self) -> None:
+        """Stop VM via backend."""
+        backend = self.backend
+        if backend is not None and hasattr(backend, "do_stop_vm_svirt"):
+            backend.do_stop_vm_svirt()
+
+    def define_and_start(self, **kwargs: object) -> None:
+        """Define domain in libvirt and start it."""
+        backend = self.backend
+        xml_data = self.domain_xml_string()
+        xml_file = f"/var/lib/libvirt/images/{self.name}.xml"
+        if backend is not None and hasattr(backend, "run_ssh"):
+            backend.run_ssh(f"cat > {xml_file}", self.get_ssh_credentials(), input=xml_data)
+        if kwargs.get("pre_cleanup", True) and backend is not None and hasattr(backend, "do_stop_vm_svirt"):
+            backend.do_stop_vm_svirt()
+        self.run_cmd(f"virsh define {xml_file}")
+        self.run_cmd(f"virsh start {self.name}")
+        self.start_serial_grab()
+
+    def start_serial_grab(self) -> None:
+        """Start serial grab on backend."""
+        backend = self.backend
+        if backend is not None and hasattr(backend, "start_serial_grab"):
+            backend.start_serial_grab(self.name)
+
+    def stop_serial_grab(self) -> None:
+        """Stop serial grab on backend."""
+        backend = self.backend
+        if backend is not None and hasattr(backend, "stop_serial_grab"):
+            backend.stop_serial_grab(self.name)
+
+
+class SshVirtshSUT(Console):
+    """SUT serial console connected over SSH."""
+
+    def __init__(
+        self,
+        testapi_console: str = "root-sut-serial",
+        args: dict[str, object] | None = None,
+        *,
+        backend: object = None,
+        variables: dict[str, object] | None = None,
+    ) -> None:
+        """Create an SUT serial console."""
+        vars_dict = variables or {}
+        super().__init__(testapi_console, args, backend=backend, variables=vars_dict)
+        raw_instance = vars_dict.get("VIRSH_INSTANCE", 1)
+        self.instance = int(raw_instance) if raw_instance is not None else 1
+        self.libvirt_domain = str(self.args.get("libvirt_domain") or f"openQA-SUT-{self.instance}")
+        self.serial_port_no = int(self.args.get("serial_port_no", DEFAULT_SERIAL_PORT))
+        self.pty_dev = str(self.args.get("pty_dev", DEFAULT_SERIAL_DEVICE))
+        self._screen: SshScreen | None = None
+        self._ssh: object = None
+        self._chan: object = None
+
+    @override
+    def is_serial_terminal(self) -> bool:
+        """Return True as this is a serial terminal console."""
+        return True
+
+    def screen(self) -> object:
+        """Return the active screen for this console."""
+        return self._screen
+
+    def activate(self) -> object:
+        """Open serial console via SSH and initialize SshScreen."""
+        backend = self.backend
+        if backend is None or not hasattr(backend, "open_serial_console_via_ssh"):
+            msg = "Backend does not support open_serial_console_via_ssh"
+            raise SshVirtshError(msg)
+        domain = self.libvirt_domain
+        dev = self.pty_dev
+        port = self.serial_port_no
+        log.diag(f"Activate console on libvirt_domain:{domain} devname:{dev} port:{port}")
+        ssh, chan = backend.open_serial_console_via_ssh(
+            domain,
+            devname=dev,
+            port=port,
+            blocking=False,
+        )
+        self._ssh = ssh
+        self._chan = chan
+        self._screen = SshScreen(ssh_connection=ssh, ssh_channel=chan)
+        return None
+
+    def disable(self) -> None:
+        """Disconnect SSH and clear screen."""
+        if self._ssh is not None:
+            disconnect_fn = getattr(self._ssh, "disconnect", None)
+            if callable(disconnect_fn):
+                disconnect_fn()
+            self._ssh = None
+            self._chan = None
+            self._screen = None
+
+    def open_serial_console_via_ssh(
+        self,
+        domain: str | None = None,
+        *,
+        devname: str | None = None,
+        port: int | None = None,
+    ) -> tuple[object, object]:
+        """Delegate serial console opening to backend."""
+        dom = domain or self.libvirt_domain
+        dev = devname if devname is not None else self.pty_dev
+        p = port if port is not None else self.serial_port_no
+        backend = self.backend
+        if backend is not None and hasattr(backend, "open_serial_console_via_ssh"):
+            return backend.open_serial_console_via_ssh(dom, devname=dev, port=p, blocking=False)
+        msg = "No backend available to open serial console via ssh"
+        raise SshVirtshError(msg)
