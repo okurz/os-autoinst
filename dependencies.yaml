@@ -274,6 +274,7 @@ main_requires:
   perl(version):
   perl(warnings):
   perl-base:
+  python3-paramiko:
   rsync:
   sshpass:
   iproute2:
