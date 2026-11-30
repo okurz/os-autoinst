@@ -9,7 +9,6 @@ use Mojo::File qw(path tempdir);
 use FindBin '$Bin';
 use lib "$Bin/../external/os-autoinst-common/lib";
 use OpenQA::Test::TimeLimit '60';
-use Digest::SHA qw(sha256_hex);
 use Time::HiRes qw(time);
 
 chdir "$Bin/..";
@@ -18,7 +17,7 @@ my $rust = path($ENV{OS_AUTOINST_RUST_SND2PNG} // 'rust/target/debug/snd2png')->
 $rust = path("$ENV{CARGO_TARGET_DIR}/debug/snd2png") unless -x $rust;
 BAIL_OUT "rust snd2png not built, run cargo build" unless -x $rust;
 my $candidate = path($ENV{OS_AUTOINST_LEGACY_SND2PNG} // 'snd2png/snd2png')->to_abs;
-my $legacy = -x $candidate && sha256_hex($candidate->slurp) ne sha256_hex($rust->slurp) ? $candidate : undef;
+my $legacy = -x $candidate && qx{ldd $candidate 2>/dev/null} =~ /libsndfile/ ? $candidate : undef;
 our ($rust_latency, $legacy_latency) = (0, 0);
 diag $legacy ? "comparing against legacy $legacy" : 'no legacy binary present, comparing against the golden file';
 

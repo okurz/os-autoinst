@@ -9,7 +9,6 @@ use Mojo::File qw(path tempdir);
 use FindBin '$Bin';
 use lib "$Bin/../external/os-autoinst-common/lib";
 use OpenQA::Test::TimeLimit '60';
-use Digest::SHA qw(sha256_hex);
 use Time::HiRes qw(time);
 
 chdir "$Bin/..";
@@ -21,7 +20,7 @@ my $rust = path($ENV{OS_AUTOINST_RUST_VIDEOENCODER} // 'rust/target/debug/videoe
 $rust = path("$ENV{CARGO_TARGET_DIR}/debug/videoencoder") unless -x $rust;
 BAIL_OUT "rust videoencoder not built, run cargo build" unless -x $rust;
 my $candidate = path($ENV{OS_AUTOINST_LEGACY_VIDEOENCODER} // 'videoencoder')->to_abs;
-my $legacy = -x $candidate && sha256_hex($candidate->slurp) ne sha256_hex($rust->slurp) ? $candidate : undef;
+my $legacy = -x $candidate && qx{ldd $candidate 2>/dev/null} =~ /libtheora/ ? $candidate : undef;
 our ($rust_latency, $legacy_latency) = (0, 0);
 diag $legacy ? "comparing against legacy $legacy" : 'no legacy binary present, comparing against recorded legacy numbers';
 
