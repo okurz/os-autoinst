@@ -3,6 +3,8 @@
 
 # ruff: file-ignore[unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
 import pytest
+from os_autoinst.backend.base import Backend
+from os_autoinst.backend.qemu import QemuBackend
 from os_autoinst.qemu import network
 from os_autoinst.qemu.builder import QemuBuilder, is_arm, is_ppc, is_riscv, is_s390x, is_x86
 
@@ -85,6 +87,9 @@ def test_network_helpers(monkeypatch):
     assert offline["count"] == 0
     existing = network.network_settings({"TAPDEV": "tap0"})
     assert existing["tapdev"] == ["tap0"]
+    auto_tap = network.network_settings({"NICMAC": "a,b", "TAPDEV": "tap0"})
+    assert auto_tap["count"] == 2
+    assert auto_tap["tapdev"][1].startswith("tap")
 
     calls = []
     monkeypatch.setattr(network.osutils, "run", lambda *_args: (0, ""))
@@ -103,3 +108,8 @@ def test_network_helpers(monkeypatch):
     ):
         with pytest.raises(RuntimeError, match="error"):
             function(*args)
+
+
+def test_backend_delegates_to_qemu():
+    assert type(Backend({})) is Backend
+    assert isinstance(Backend({"BACKEND": "qemu"}), QemuBackend)
