@@ -1006,11 +1006,21 @@ class QemuBackend(Backend):
             return 0
         return 1
 
+    def _release_tap_networks(self) -> None:
+        """Unset the VLAN tags this backend allocated for its tap devices."""
+        if self.stop_only_qemu:
+            return
+        for index in range(self.allocated_networks):
+            with contextlib.suppress(RuntimeError):
+                self._dbus_call("unset_vlan", self.allocated_tap_devices[index], self.allocated_vlan_tags[index])
+        self.allocated_networks = 0
+
     def stop_qemu(self) -> None:
         """Terminate the QEMU process, remove fifos, and stop child processes."""
         self.proc.stop_qemu()
         delete_virtio_console_fifos(self.variables)
         self._stop_children_processes()
+        self._release_tap_networks()
 
     def do_stop_vm(self, *_args: object) -> None:
         """Stop the virtual machine and save QEMU state."""
@@ -1088,10 +1098,7 @@ class QemuBackend(Backend):
             self.variables.setdefault("HDDMODEL", "scsi-hd")
             self.variables.setdefault("PATHCNT", 2)
         if self.variables.get("NUMDISKS") is None:
-            has_disk = bool(
-                self.variables.get("HDD_1") or self.variables.get("HDDSIZEGB_1") or self.variables.get("HDDMODEL_1")
-            )
-            self.variables["NUMDISKS"] = 1 if has_disk else 0
+            self.variables["NUMDISKS"] = 4 if self.variables.get("RAIDLEVEL") is not None else 1
         self.variables.setdefault("HDDSIZEGB", 10)
         self.variables.setdefault("CDMODEL", "scsi-cd")
         self.variables.setdefault("HDDMODEL", "virtio-blk")
@@ -1183,16 +1190,12 @@ class QemuBackend(Backend):
                 msg = f"unknown NICTYPE {nictype}\n"
                 raise ValueError(msg)
 
-            bootorder = f"bootindex={i + 1}" if self.variables.get("PXEBOOT") else ""
-            nicpciaddr = (
-                f" bus=pci.0 addr=0x{int(self.variables['NICPCIADDR']) + i:x}"
-                if self.variables.get("NICPCIADDR") and nictype == "user"
-                else ""
-            )
-            builder.static_param(
-                "device",
-                [f"{self.variables['NICMODEL']},netdev=qanet{i},mac={settings['nicmac'][i]}, {bootorder}{nicpciaddr}"],
-            )
+            device_parts = [str(self.variables["NICMODEL"]), f"netdev=qanet{i}", f"mac={settings['nicmac'][i]}"]
+            if self.variables.get("PXEBOOT"):
+                device_parts.append(f"bootindex={i + 1}")
+            if self.variables.get("NICPCIADDR") and nictype == "user":
+                device_parts.extend(("bus=pci.0", f"addr=0x{int(self.variables['NICPCIADDR']) + i:x}"))
+            builder.static_param("device", ",".join(device_parts))
 
     def _add_boot(self, builder: QemuBuilder, arch: str) -> None:
         boot_args: list[str] = []
@@ -1252,7 +1255,7 @@ class QemuBackend(Backend):
                 soundhw = str(self.variables.get("QEMU_SOUNDHW") or "hda")
                 builder.static_param("soundhw", soundhw)
 
-        if (is_ppc(arch) or is_x86(arch)) and not self.variables.get("QEMU_NO_FDC_SET"):
+        if is_ppc(arch) or (is_x86(arch) and not self.variables.get("QEMU_NO_FDC_SET")):
             builder.static_param("global", "isa-fdc.fdtypeA=none")
 
     def _add_base_hardware(self, builder: QemuBuilder) -> None:
@@ -1296,6 +1299,7 @@ class QemuBackend(Backend):
             builder.static_param(
                 "append",
                 f"dhcp && sanhook iscsi:{worker_ip}::3260:1:{self.variables['NBF']}",
+                no_quotes=True,
             )
 
     def _add_display_and_consoles(self, builder: QemuBuilder) -> None:
@@ -1315,10 +1319,17 @@ class QemuBackend(Backend):
         builder.static_param("S")
 
         if self.variables.get("QEMU_APPEND"):
-            for opt in str(self.variables["QEMU_APPEND"]).split(" -"):
-                cleaned = opt.removeprefix("-").strip()
-                if cleaned:
-                    builder.static_param(*cleaned.split(" "))
+            self._apply_qemu_append(builder, self.variables["QEMU_APPEND"])
+
+    @staticmethod
+    def _apply_qemu_append(builder: QemuBuilder, qemu_append: object) -> None:
+        """Append extra QEMU options exactly as `sp(split ' ') for split / -/` does."""
+        for chunk in str(qemu_append).split(" -"):
+            parts = chunk.split()
+            if parts:
+                builder.static_param(*parts)
+            else:
+                builder.static_param()
 
     def _build_cmdline(
         self,
@@ -1371,26 +1382,25 @@ class QemuBackend(Backend):
         self.qmpsocket = self.proc.connect_qmp()
         self.handle_qmp_command({"execute": "qmp_capabilities"})
 
-        if self.variables.get("VNC"):
-            vncport = 5900 + int(self.variables["VNC"])
-            self.console_registry.add_console(
-                "sut",
-                {
-                    "hostname": "localhost",
-                    "connect_timeout": 3,
-                    "port": vncport,
-                    "description": "QEMU's VNC",
-                },
-                class_name="vnc-base",
-            )
-            self.console_registry.attach(self)
-            try:
-                ret = self.select_console({"testapi_console": "sut"})
-                if isinstance(ret, dict) and ret.get("error"):
-                    msg = str(ret["error"])
-                    raise RuntimeError(msg)
-            except LegacyConsoleError:
-                pass
+        vncport = 5900 + int(self.variables.get("VNC") or 0)
+        self.console_registry.add_console(
+            "sut",
+            {
+                "hostname": "localhost",
+                "connect_timeout": 3,
+                "port": vncport,
+                "description": "QEMU's VNC",
+            },
+            class_name="vnc-base",
+        )
+        self.console_registry.attach(self)
+        try:
+            ret = self.select_console({"testapi_console": "sut"})
+            if isinstance(ret, dict) and ret.get("error"):
+                msg = str(ret["error"])
+                raise RuntimeError(msg)
+        except LegacyConsoleError:
+            pass
 
         if self.variables.get("NICTYPE") == "tap":
             num_networks = settings["count"]

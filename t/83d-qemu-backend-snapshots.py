@@ -229,6 +229,36 @@ def test_do_extract_assets(tmp_path):
         backend.do_extract_assets({"name": "asset_fail", "dir": str(tmp_path / "out")})
 
 
+def test_tap_vlans_are_released_unless_stop_only_qemu():
+    backend = QemuBackend({"NICTYPE": "tap"})
+    calls = []
+    backend._dbus_call = lambda fn, *args: calls.append((fn, args))
+    backend.allocated_networks = 1
+    backend.allocated_tap_devices = ["tap0"]
+    backend.allocated_vlan_tags = ["0"]
+
+    backend.stop_only_qemu = True
+    backend._release_tap_networks()
+    assert calls == []
+    assert backend.allocated_networks == 1
+
+    backend.stop_only_qemu = False
+    backend._release_tap_networks()
+    assert calls == [("unset_vlan", ("tap0", "0"))]
+    assert backend.allocated_networks == 0
+
+    backend.allocated_networks = 1
+    backend.allocated_tap_devices = ["tap0"]
+    backend.allocated_vlan_tags = ["0"]
+
+    def failing_dbus(_fn, *_args):
+        raise RuntimeError("Open vSwitch unavailable")
+
+    backend._dbus_call = failing_dbus
+    backend._release_tap_networks()
+    assert backend.allocated_networks == 0
+
+
 def test_close_pipes():
     backend = QemuBackend()
     backend.started = True

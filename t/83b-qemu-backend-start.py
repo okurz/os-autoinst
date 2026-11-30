@@ -28,6 +28,10 @@ class DummyConsole(Console):
         return None
 
 
+def option_values(argv: list[str], flag: str) -> list[str]:
+    return [argv[index + 1] for index, token in enumerate(argv[:-1]) if token == flag]
+
+
 class FakeQmp:
     def __init__(self):
         self.calls = []
@@ -283,6 +287,105 @@ def test_start_qemu_minimal_execution(tmp_path, monkeypatch):
     assert backend.select_write.get_name(42) == "qemu::start_qemu::qemu_pipe"
 
 
+def test_start_qemu_argv_matches_the_perl_oracle(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    backend = QemuBackend({
+        "ARCH": "x86_64",
+        "QEMUCPUS": 2,
+        "QEMURAM": 1024,
+        "QEMU_NO_KVM": 1,
+        "QEMU_NO_TABLET": 1,
+        "QEMU_NO_FDC_SET": 1,
+        "QEMU_VIRTIO_RNG": 0,
+        "BOOTFROM": "d",
+        "QEMU_APPEND": "version -M ?",
+    })
+
+    def fake_init() -> tuple[str, str]:
+        backend.qemu_version = "8.2.0"
+        backend.proc.qemu_bin = "/usr/bin/qemu-system-x86_64"
+        backend.proc.qemu_img_bin = "/usr/bin/qemu-img"
+        return "/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img"
+
+    captured: list[str] = []
+    monkeypatch.setattr(backend, "_init_qemu_binaries", fake_init)
+    for name in ("configure_controllers", "configure_blockdevs", "configure_pflash", "init_blockdev_images"):
+        monkeypatch.setattr(backend.proc, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(backend.proc, "exec_qemu", lambda cmdline: captured.extend(cmdline) or 42)
+    monkeypatch.setattr(backend.proc, "connect_qmp", FakeQmp)
+    monkeypatch.setattr(qemu_module.osutils, "run", lambda *args: (0, ""))
+
+    backend.start_qemu()
+
+    assert captured == [
+        "/usr/bin/qemu-system-x86_64",
+        "-device",
+        "VGA,edid=on,xres=1024,yres=768",
+        "-only-migratable",
+        "-chardev",
+        "ringbuf,id=serial0,logfile=serial0,logappend=on",
+        "-serial",
+        "chardev:serial0",
+        "-audiodev",
+        "none,id=snd0",
+        "-device",
+        "intel-hda",
+        "-device",
+        "hda-output,audiodev=snd0",
+        "-m",
+        "1024",
+        "-netdev",
+        "user,id=qanet0",
+        "-device",
+        "virtio-net,netdev=qanet0,mac=52:54:00:12:34:56",
+        "-boot",
+        "order=d",
+        "-smp",
+        "2",
+        "-no-shutdown",
+        "-chardev",
+        "socket,path=qmp_socket,server=on,wait=off,id=qmp_socket,logfile=qmp_socket.log,logappend=on",
+        "-qmp",
+        "chardev:qmp_socket",
+        "-S",
+        "-version",
+        "-M",
+        "?",
+    ]
+
+
+def test_start_qemu_defaults_follow_bmwqemu(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    default_disks = QemuBackend({"ARCH": "x86_64"})
+    default_disks._prepare_settings()
+    assert default_disks.variables["NUMDISKS"] == 1
+
+    raid = QemuBackend({"ARCH": "x86_64", "RAIDLEVEL": 5})
+    raid._prepare_settings()
+    assert raid.variables["NUMDISKS"] == 4
+
+
+def test_ppc_floppy_is_not_gated_by_qemu_no_fdc_set():
+    backend = QemuBackend({"ARCH": "ppc64le", "QEMU_NO_FDC_SET": 1})
+    builder = QemuBuilder()
+    backend._add_audio_and_fdc(builder, "ppc64le")
+    assert builder.params[-2:] == ["-global", "isa-fdc.fdtypeA=none"]
+
+    x86 = QemuBuilder()
+    QemuBackend({"ARCH": "x86_64", "QEMU_NO_FDC_SET": 1})._add_audio_and_fdc(x86, "x86_64")
+    assert "-global" not in x86.params
+
+
+def test_qemu_append_follows_perl_splitting():
+    builder = QemuBuilder()
+    QemuBackend._apply_qemu_append(builder, "-nographic -vga none")
+    assert builder.params == ["--nographic", "-vga", "none"]
+
+    builder = QemuBuilder()
+    QemuBackend._apply_qemu_append(builder, "version -M ? - -chartest")
+    assert builder.params == ["-version", "-M", "?", "-", "-chartest"]
+
+
 def test_start_qemu_variants(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(qemu_module.osutils, "run", lambda *args: (0, "version 8.0"))
@@ -390,24 +493,29 @@ def test_start_qemu_comprehensive_builder_wiring(tmp_path, monkeypatch):
     backend.start_qemu()
 
     assert backend.qemupipe == 77
-    cmd_str = " ".join(captured_cmd)
-    assert "-m 2048" in cmd_str
-    assert "-machine virt" in cmd_str
-    assert "-cpu cortex-a57" in cmd_str
-    assert "-net none" in cmd_str
-    assert "-mem-path /dev/hugepages" in cmd_str
-    assert "virtio-balloon,deflate-on-oom=on" in cmd_str
-    assert "virtio-rng-pci" in cmd_str
-    assert "type=1,serial=123" in cmd_str
-    assert "sanhook iscsi:127.0.0.1::3260:1:storage_disk" in cmd_str
-    assert "canokey,file=canokey" in cmd_str
-    assert "virtio-keyboard" in cmd_str
-    assert ":2,share=force-shared password=on" in cmd_str
-    assert "-k en-us" in cmd_str
-    assert "virtio-serial" in cmd_str
-    assert "-nographic" in cmd_str
-    assert "-vga none" in cmd_str
-    assert "-enable-kvm" in cmd_str
+    assert option_values(captured_cmd, "-m") == ["2048"]
+    assert option_values(captured_cmd, "-machine") == ["virt"]
+    assert option_values(captured_cmd, "-cpu") == ["cortex-a57"]
+    assert option_values(captured_cmd, "-net") == ["none"]
+    assert option_values(captured_cmd, "-mem-path") == ["/dev/hugepages"]
+    devices = option_values(captured_cmd, "-device")
+    assert "virtio-balloon,deflate-on-oom=on" in devices
+    assert "virtio-rng-pci,rng=rng0" in devices
+    assert "canokey,file=canokey" in devices
+    assert "virtio-keyboard" in devices
+    assert "virtio-serial" in devices
+    assert "type=1,serial=123" in option_values(captured_cmd, "-smbios")
+    assert any(
+        value.startswith("file=") and "dmidata/my_laptop" in value for value in option_values(captured_cmd, "-smbios")
+    )
+    assert option_values(captured_cmd, "-append") == ["dhcp && sanhook iscsi:127.0.0.1::3260:1:storage_disk"]
+    assert len(option_values(captured_cmd, "-vnc")) == 1
+    assert option_values(captured_cmd, "-vnc") == [":2,share=force-shared,password=on"]
+    assert option_values(captured_cmd, "-k") == ["en-us"]
+    append_index = captured_cmd.index("--nographic")
+    assert captured_cmd[append_index : append_index + 3] == ["--nographic", "-vga", "none"]
+    assert "-nographic" not in captured_cmd
+    assert "-enable-kvm" in captured_cmd
     assert ("cont", None, False, None) not in fake_qmp.calls
 
 
@@ -460,9 +568,9 @@ def test_start_qemu_nbf_errors(tmp_path, monkeypatch):
         b2.start_qemu()
 
 
-def test_start_qemu_vnc_console_error(tmp_path, monkeypatch):
+def test_start_qemu_registers_and_selects_sut_without_vnc(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    backend = QemuBackend({"VNC": 1, "ARCH": "x86_64"})
+    backend = QemuBackend({"ARCH": "x86_64"})
     monkeypatch.setattr(backend, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
     monkeypatch.setattr(backend, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend.proc, "init_blockdev_images", lambda: None)
@@ -474,11 +582,22 @@ def test_start_qemu_vnc_console_error(tmp_path, monkeypatch):
         def select(self):
             raise RuntimeError("Connection to VNC failed")
 
-    registry = ConsoleRegistry({}, env={"OS_AUTOINST_IMPL_CONSOLE_SUT": "python"}, classes={"vnc-base": FailingConsole})
+    registry = ConsoleRegistry({}, env={"OS_AUTOINST_IMPL_CONSOLE_SUT": "python"}, classes={"vnc-base": DummyConsole})
     backend.console_registry = registry
+    backend.start_qemu()
+    assert registry.console("sut").args["port"] == 5900
 
+    failing = QemuBackend({"ARCH": "x86_64"})
+    monkeypatch.setattr(failing, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
+    monkeypatch.setattr(failing, "determine_qemu_version", lambda bin: "")
+    monkeypatch.setattr(failing.proc, "init_blockdev_images", lambda: None)
+    monkeypatch.setattr(failing.proc, "exec_qemu", lambda cmd: 100)
+    monkeypatch.setattr(failing.proc, "connect_qmp", lambda: FakeQmp())
+    failing.console_registry = ConsoleRegistry(
+        {}, env={"OS_AUTOINST_IMPL_CONSOLE_SUT": "python"}, classes={"vnc-base": FailingConsole}
+    )
     with pytest.raises(RuntimeError, match="Connection to VNC failed"):
-        backend.start_qemu()
+        failing.start_qemu()
 
 
 def test_do_start_vm_calls_start_qemu():
@@ -529,11 +648,16 @@ def test_add_network_devices_branches(tmp_path):
     builder = QemuBuilder()
     settings = {"count": 1, "nicmac": ["52:54:00:12:34:56"]}
     backend._add_network_devices(builder, tmp_path / "raid", settings)
-    cmd = " ".join(builder.params)
-    assert "hostfwd=tcp::20002-:22" in cmd
-    assert "smb=" in cmd
-    assert "bus=pci.0 addr=0x3" in cmd
-    assert "bootindex=1" in cmd
+    netdevs = option_values(builder.params, "-netdev")
+    assert netdevs[0].split(",") == [
+        "user",
+        "id=qanet0",
+        "hostfwd=tcp::20002-:22",
+        f"smb={tmp_path}",
+    ]
+    assert option_values(builder.params, "-device") == [
+        "virtio-net,netdev=qanet0,mac=52:54:00:12:34:56,bootindex=1,bus=pci.0,addr=0x3"
+    ]
 
     backend_tap = QemuBackend({"NICTYPE": "tap", "NICMODEL": "virtio-net"})
     builder_tap = QemuBuilder()
@@ -542,7 +666,8 @@ def test_add_network_devices_branches(tmp_path):
         tmp_path / "raid",
         {"count": 1, "tapdev": ["tap0"], "tapscript": ["no"], "tapdownscript": ["no"], "nicmac": ["52:54:00:12:34:56"]},
     )
-    assert "tap,id=qanet0" in " ".join(builder_tap.params)
+    assert option_values(builder_tap.params, "-netdev") == ["tap,id=qanet0,ifname=tap0,script=no,downscript=no"]
+    assert option_values(builder_tap.params, "-device") == ["virtio-net,netdev=qanet0,mac=52:54:00:12:34:56"]
 
     backend_vde = QemuBackend({"NICTYPE": "vde", "NICMODEL": "virtio-net", "VDE_PORT": 4})
     builder_vde = QemuBuilder()
@@ -551,7 +676,7 @@ def test_add_network_devices_branches(tmp_path):
         tmp_path / "raid",
         {"count": 1, "nicmac": ["52:54:00:12:34:56"]},
     )
-    assert "vde,id=qanet0" in " ".join(builder_vde.params)
+    assert option_values(builder_vde.params, "-netdev") == ["vde,id=qanet0,sock=./vde.ctl,port=4"]
 
     backend_bad = QemuBackend({"NICTYPE": "bad_type", "NICMODEL": "virtio-net"})
     with pytest.raises(ValueError, match="unknown NICTYPE"):
@@ -643,9 +768,15 @@ def test_start_qemu_tap_and_snapshots_branches(tmp_path, monkeypatch):
     assert backend_tap.qemupipe == 88
     assert ("set_vlan", ("tap254", 0)) in dbus_calls
     assert ("show", ()) in dbus_calls
-    cmd_str = " ".join(captured)
-    assert "order=c" in cmd_str
-    assert "only-migratable" not in cmd_str
+    assert option_values(captured, "-boot") == ["order=c"]
+    assert "-only-migratable" not in captured
+
+    backend_tap.proc.stop_qemu = lambda: None
+    backend_tap.stop_qemu()
+    assert ("unset_vlan", ("tap254", 0)) in dbus_calls
+    assert backend_tap.allocated_networks == 0
+    backend_tap.stop_qemu()
+    assert [call for call in dbus_calls if call[0] == "unset_vlan"] == [("unset_vlan", ("tap254", 0))]
 
     backend_tap_nodebug = QemuBackend({
         "ARCH": "x86_64",
@@ -657,7 +788,7 @@ def test_start_qemu_tap_and_snapshots_branches(tmp_path, monkeypatch):
     monkeypatch.setattr(backend_tap_nodebug.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(backend_tap_nodebug.proc, "exec_qemu", lambda cmd: 87)
     monkeypatch.setattr(backend_tap_nodebug.proc, "connect_qmp", lambda: FakeQmp())
-    monkeypatch.setattr(backend_tap_nodebug, "_dbus_call", lambda fn, *args: (0, ""))
+    backend_tap_nodebug._dbus_call = lambda fn, *args: (0, "")
     backend_tap_nodebug.start_qemu()
     assert backend_tap_nodebug.qemupipe == 87
 
