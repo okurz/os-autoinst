@@ -30,6 +30,15 @@ if TYPE_CHECKING:
     import socket
 
 
+def _deliver(client: WebSocketClient, message: dict[str, object]) -> bool:
+    """Send one broadcast message, returning False when the client is gone."""
+    try:
+        client.send_json(message)
+    except OSError:
+        return False
+    return True
+
+
 class CommandApp:
     """Route state: variables, the isotovideo pipe, clients and pending replies."""
 
@@ -67,11 +76,9 @@ class CommandApp:
         """Send a message to every connected client, dropping broken ones."""
         with self.lock:
             clients = list(self.clients.items())
-        for client_id, client in clients:
-            try:
-                client.send_json(message)
-            except OSError:
-                self.unregister_client(client_id)
+        stale = [client_id for client_id, client in clients if not _deliver(client, message)]
+        for client_id in stale:
+            self.unregister_client(client_id)
 
     def send_command(
         self, message: dict[str, object], timeout: float = DEFAULT_RESPONSE_TIMEOUT
