@@ -3,5 +3,6 @@
 """Python backend framework for os-autoinst."""
 
 from os_autoinst.backend.base import Backend
+from os_autoinst.backend.qemu import QemuBackend
 
-__all__ = ["Backend"]
+__all__ = ["Backend", "QemuBackend"]
