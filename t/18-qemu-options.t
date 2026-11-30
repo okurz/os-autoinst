@@ -16,7 +16,7 @@ use Benchmark ':hireswallclock';
 use Mojo::Util qw(scope_guard);
 
 my $dir = tempdir("$FindBin::Script-XXXX", TMPDIR => 1);
-my $toplevel_dir = abs_path("$Bin/..");
+my $toplevel_dir = "$Bin/..";
 my $data_dir = "$Bin/data";
 my $pool_dir = "$dir/pool";
 mkdir $pool_dir;
@@ -45,7 +45,7 @@ my $log = '';
 
 sub run_isotovideo (@args) {
     $vars_json->spew(encode_json({@common_options, @args}));
-    ok system("cd $toplevel_dir && perl $toplevel_dir/script/isotovideo --workdir $pool_dir -d qemu_disable_snapshots=1 2>&1 | tee $pool_dir/autoinst-log.txt") == 0, 'zero exit status';
+    ok system("cd $toplevel_dir && perl $toplevel_dir/isotovideo --workdir $pool_dir -d qemu_disable_snapshots=1 2>&1 | tee $pool_dir/autoinst-log.txt") == 0, 'zero exit status';
     $log = $log_file->slurp;
 }
 

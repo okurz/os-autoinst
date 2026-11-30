@@ -40,7 +40,7 @@ sub isotovideo (%args) {
     $args{opts} //= '';
     $args{exit_code} //= 1;
     chdir "$Bin/..";
-    my @cmd = ($^X, "$toplevel_dir/script/isotovideo", '--workdir', $pool_dir, '-d', $args{default_opts}, split ' ', $args{opts});
+    my @cmd = ($^X, "$toplevel_dir/isotovideo", '--workdir', $pool_dir, '-d', $args{default_opts}, split ' ', $args{opts});
     chdir $pool_dir;
     note "Starting isotovideo with: @cmd";
     qx(cd $toplevel_dir && @cmd);
@@ -53,7 +53,7 @@ sub isotovideo (%args) {
 
 subtest 'get the version number' => sub {
     chdir "$Bin/..";
-    combined_like { system $^X, "$toplevel_dir/script/isotovideo", '--workdir', $pool_dir, '--version' } qr/Current version is.+\[interface v[0-9]+\]/, 'version printed';
+    combined_like { system $^X, "$toplevel_dir/isotovideo", '--workdir', $pool_dir, '--version' } qr/Current version is.+\[interface v[0-9]+\]/, 'version printed';
     chdir $pool_dir;
     ok !-e bmwqemu::STATE_FILE, 'no state file was written';
 };
