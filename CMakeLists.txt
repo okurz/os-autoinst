@@ -142,11 +142,16 @@ set(RUST_RELEASE_DIR "${RUST_TARGET_DIR}/release")
 add_custom_target(
     rust-tools ALL
     COMMENT "Building Rust leaf tools"
-    COMMAND "${CARGO_PATH}" build --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" --target-dir "${RUST_TARGET_DIR}"
+    # only the binaries: the image core links the C++ compatibility shim and is built by
+    # the tinycv target in ppmclibs, which owns that dependency
+    COMMAND "${CARGO_PATH}" build --release --bins --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" --target-dir "${RUST_TARGET_DIR}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     BYPRODUCTS "${RUST_RELEASE_DIR}/videoencoder" "${RUST_RELEASE_DIR}/snd2png"
 )
 install(PROGRAMS "${RUST_RELEASE_DIR}/videoencoder" "${RUST_RELEASE_DIR}/snd2png" DESTINATION "${OS_AUTOINST_DATA_DIR}")
+# the Rust image core's build script links this compatibility shim, so `make` and the
+# differential corpus need it even while the tinycv implementation is still `legacy`
+add_dependencies(rust-tools tinycv_legacy)
 
 # debugviewer is a Python module shipped with a generated launcher
 set(DEBUGVIEWER_LAUNCHER "${CMAKE_BINARY_DIR}/debugviewer-launcher")

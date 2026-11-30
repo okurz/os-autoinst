@@ -132,6 +132,8 @@ else ()
         BYPRODUCTS "${rust_core_lib}"
     )
     add_dependencies(tinycv rust-image-core)
+    # build.rs of the Rust core links this shim, so it has to exist first
+    add_dependencies(rust-image-core tinycv_legacy)
     target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
     set_target_properties(tinycv PROPERTIES BUILD_RPATH "${rust_target_dir}/release;${CMAKE_CURRENT_BINARY_DIR}")
 endif ()
