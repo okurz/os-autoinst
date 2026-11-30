@@ -8,7 +8,7 @@ import os_autoinst
 import pytest
 from os_autoinst import log
 from os_autoinst.ipc import decode_message, encode_message
-from os_autoinst.osutils import ensure_dir, is_executable
+from os_autoinst.osutils import find_bin, quote
 from os_autoinst.state import serialize_state
 from os_autoinst.vars import Vars
 
@@ -64,11 +64,9 @@ def test_component_state(tmp_path: Path) -> None:
 
 
 def test_osutils(tmp_path: Path) -> None:
-    target = tmp_path / "a" / "b"
-    assert not target.exists()
-    created = ensure_dir(target)
-    assert created.is_dir()
-    assert ensure_dir(target).is_dir()
-
-    assert is_executable("/bin/sh")
-    assert not is_executable(tmp_path / "non_existent_file")
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    assert find_bin(tmp_path, "tool") == tool
+    assert find_bin(tmp_path, "absent") is None
+    assert quote("a b") == "'a b'"

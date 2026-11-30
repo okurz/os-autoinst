@@ -42,7 +42,7 @@ def test_error_record_warns_and_marks_error(tmp_path: Path, capsys: pytest.Captu
 def test_error_without_message_still_marks_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     status = tmp_path / "autoinst-status.json"
     serialize_state("backend", error=True, path=status)
-    assert capsys.readouterr().err == ""
+    assert len(capsys.readouterr().err) == 0
     assert _records(status) == [{"component": "backend", "error": True}]
 
 
