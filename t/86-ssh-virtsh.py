@@ -3,7 +3,7 @@
 
 # ruff: file-ignore[unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
 import pytest
-from os_autoinst.backend.base import Backend
+from os_autoinst.backend.errors import BackendError
 from os_autoinst.console.ssh_virtsh import (
     DEFAULT_SERIAL_DEVICE,
     DEFAULT_SERIAL_PORT,
@@ -52,6 +52,7 @@ class FakeBackend:
         self.ssh_closed = 0
         self.run_ssh_cmd_result = (0, "output_stdout", "output_stderr")
         self.ssh = FakeSsh()
+        self.serial_console_requests = []
         self.channel = FakeChannel()
 
     def run_ssh_cmd(self, cmd, **kwargs):
@@ -75,6 +76,7 @@ class FakeBackend:
         self.ssh_closed += 1
 
     def open_serial_console_via_ssh(self, domain, **kwargs):
+        self.serial_console_requests.append((domain, kwargs))
         mock_ssh = MockSshConn()
         mock_chan = MockSshChan()
         return (mock_ssh, mock_chan)
@@ -166,7 +168,7 @@ def test_domain_xml_requires_memory_and_cpus():
 
 
 def test_ssh_virtsh_init_and_credentials():
-    assert issubclass(Backend, object)
+    assert issubclass(SshVirtshError, BackendError)
     assert DEFAULT_SSH_PORT == 22
     assert DEFAULT_SERIAL_PORT == 1
     assert DEFAULT_SERIAL_DEVICE == "console"
@@ -493,7 +495,7 @@ def test_ssh_virtsh_retrying_timeouts():
     assert backend.ssh_closed == 3
 
 
-def test_ssh_virtsh_sut():
+def test_ssh_virtsh_sut(capsys):
     backend = FakeBackend()
     sut = SshVirtshSUT("root-sut-serial", {}, backend=backend)
     assert sut.is_serial_terminal() is True
@@ -502,8 +504,12 @@ def test_ssh_virtsh_sut():
     assert sut.serial_port_no == 1
     assert sut.pty_dev == "console"
 
-    # Activate
     sut.activate()
+    assert "Activate console on libvirt_domain:openQA-SUT-1 devname:console port:1" in capsys.readouterr().err
+    assert backend.serial_console_requests[-1] == (
+        "openQA-SUT-1",
+        {"devname": "console", "port": 1, "blocking": False},
+    )
     assert sut.screen() is not None
     assert sut._ssh is not None
 

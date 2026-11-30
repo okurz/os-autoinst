@@ -3,7 +3,6 @@
 
 # ruff: file-ignore[unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
 import pytest
-from os_autoinst.backend.base import Backend
 from os_autoinst.backend.errors import BackendError
 from os_autoinst.console.ssh_screen import (
     LIBSSH2_ERROR_EAGAIN,
@@ -189,7 +188,6 @@ def test_read_until_honours_buffer_size():
 
 def test_ssh_screen_init(tmp_path):
     assert issubclass(SshScreenError, BackendError)
-    assert issubclass(Backend, object)
     conn = MockConnection()
     chan = MockChannel()
 
@@ -217,7 +215,7 @@ def test_ssh_screen_init(tmp_path):
         SshScreen(ssh_connection=conn, ssh_channel=None)
 
 
-def test_ssh_screen_do_read(tmp_path):
+def test_ssh_screen_do_read(tmp_path, capsys):
     conn = MockConnection(error_val=(101, "EFOO", "Some error"))
     chan = MockChannel()
     log_file = tmp_path / "log.txt"
@@ -240,16 +238,17 @@ def test_ssh_screen_do_read(tmp_path):
     chan.read_queue.append("str data")
     assert screen_nolog.do_read() == (8, "str data")
 
-    # Read error path: log_read_error called twice to exercise error_seen branch
     seen = {LIBSSH2_ERROR_EAGAIN}
     screen._log_read_error(seen)
+    assert "SSH read error: 101 Some error" in capsys.readouterr().err
     screen._log_read_error(seen)
+    assert "SSH read error" not in capsys.readouterr().err
 
-    # conn without error method
     conn_no_err = MockConnection()
     conn_no_err.error = None
     screen_no_err = SshScreen(ssh_connection=conn_no_err, ssh_channel=chan)
     screen_no_err._log_read_error(seen)
+    assert "SSH read error" not in capsys.readouterr().err
 
     # Read timeout 0
     res_none = screen.do_read(_timeout=0)
