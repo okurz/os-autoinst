@@ -15,6 +15,7 @@ set(PERL_FILES
     backend/console_proxy.pm
     backend/driver.pm
     backend/python_driver.pm
+    backend/python_driver_child.pm
     backend/generalhw.pm
     backend/ipmi.pm
     backend/null.pm

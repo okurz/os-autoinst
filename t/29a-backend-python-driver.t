@@ -80,6 +80,8 @@ subtest 'collected orphans are reported with their exit status' => sub {
 # mocked executes the same lines; the real spawn below proves they work.
 subtest 'the child prepares the pipes and hands over to python' => sub {
     my $executed;
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
     my $mock = Test::MockModule->new('backend::python_driver');
     $mock->redefine(_python_code => sub { 'the python program' });
     my $child = Test::MockModule->new('backend::python_driver_child');
@@ -97,6 +99,8 @@ subtest 'the child prepares the pipes and hands over to python' => sub {
 };
 
 subtest 'the python implementation spawns the framework and writes the artifacts' => sub {
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
     local $ENV{OS_AUTOINST_IMPL_BACKEND} = 'python';
     local $ENV{OS_AUTOINST_PYTHON_BACKEND};
     local $bmwqemu::vars{BACKEND} = 'null';
@@ -109,6 +113,8 @@ subtest 'the python implementation spawns the framework and writes the artifacts
 };
 
 subtest 'the driver keeps the pipe contract and stops the framework' => sub {
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
     my $mock = Test::MockModule->new('backend::python_driver');
     $mock->redefine(_python_code => \&python_stub_code);
 
