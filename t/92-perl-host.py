@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import autotest, perl_forwarders, perl_host, testapi
+from os_autoinst import autotest, perl_forwarders, perl_host, state, testapi
 
 SAMPLE_PM = textwrap.dedent(
     """
@@ -88,7 +88,8 @@ def test_request_before_start() -> None:
         host._reply({"ret": 1})
 
 
-def test_loadtest_failure_returns_error_reply() -> None:
+def test_loadtest_failure_returns_error_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(state, "serialize_state", MagicMock())
     host = perl_host.PerlHost()
     reply = host._loadtest_reply({"cmd": "loadtest", "script": "tests/absent.pm", "args": [], "named": {"name": "x"}})
     assert reply["ret"] is None
