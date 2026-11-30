@@ -342,6 +342,21 @@ pub fn run_differential_corpus() {
             legacy_image_similarity(legacy, legacy),
             crate::image_similarity(rust, rust),
         );
+        expect_equal(
+            "image_similarity",
+            "different_content",
+            legacy_image_similarity(legacy, legacy_other),
+            crate::image_similarity(rust, rust_other),
+        );
+        // equal width, different height: the second size check decides
+        let (legacy_short, rust_short) = pair(40, 20, &gradient(40, 20));
+        expect_equal(
+            "image_similarity",
+            "different_height",
+            legacy_image_similarity(legacy, legacy_short),
+            crate::image_similarity(rust, rust_short),
+        );
+        drop_pair(legacy_short, rust_short);
         drop_pair(legacy_tiny, rust_tiny);
     }
 
@@ -794,6 +809,43 @@ pub fn run_differential_corpus() {
         drop_pair(legacy_target, rust_target);
     }
     drop_vnc_pair(legacy_info, rust_info);
+
+    // ---- ast2100 frames ---------------------------------------------------
+    let frames = [
+        ("dc_only", crate::ast2100::synthesise::dc_only()),
+        (
+            "dc_with_positive_ac",
+            crate::ast2100::synthesise::dc_with_ac(4, 15),
+        ),
+        (
+            "dc_with_negative_ac",
+            crate::ast2100::synthesise::dc_with_ac(4, 0),
+        ),
+        (
+            "positioned_block",
+            crate::ast2100::synthesise::positioned_block(1, 0),
+        ),
+        ("palette_solid", crate::ast2100::synthesise::palette_solid()),
+        (
+            "palette_indices",
+            crate::ast2100::synthesise::palette_indices(),
+        ),
+    ];
+    for (name, stream) in frames {
+        checks += 1;
+        let (legacy_target, rust_target) = new_pair(32, 16);
+        unsafe {
+            legacy_image_map_raw_data_ast2100(legacy_target, stream.as_ptr(), stream.len());
+            crate::image_map_raw_data_ast2100(rust_target, stream.as_ptr(), stream.len());
+            compare_image(
+                "image_map_raw_data_ast2100",
+                name,
+                legacy_target,
+                rust_target,
+            );
+        }
+        drop_pair(legacy_target, rust_target);
+    }
 
     // ---- ast2100 header handling -----------------------------------------
     // the trailing 0x90 is the ctrl 9 end marker; lengths must stay divisible by 4

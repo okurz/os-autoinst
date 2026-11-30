@@ -247,3 +247,30 @@ impl<'a> PnmTokens<'a> {
         (end <= self.data.len()).then_some(end)
     }
 }
+
+/// "very different" answer of the C++ `image_similarity`.
+pub const VERY_DIFF: f64 = 0.0;
+/// "very similar" answer of the C++ `getPSNR` for identical images.
+pub const VERY_SIM: f64 = 1000000.0;
+
+impl Image {
+    /// Peak signal-to-noise ratio as `getPSNR` computes it: the squared error
+    /// sum is exact in `f64` for 8 bit channels, so this reproduces the C++
+    /// result bit for bit regardless of the summation order.
+    pub fn similarity(&self, other: &Image) -> f64 {
+        if self.width != other.width || self.height != other.height {
+            return VERY_DIFF;
+        }
+        let mut squared_error = 0.0f64;
+        for (a, b) in self.bgr.iter().zip(other.bgr.iter()) {
+            let difference = f64::from(a.abs_diff(*b));
+            squared_error += difference * difference;
+        }
+        if squared_error == 0.0 {
+            return VERY_SIM;
+        }
+        let noise = squared_error.sqrt();
+        let signal = 255.0 * 255.0 * 3.0 * self.pixels() as f64;
+        10.0 * (signal / (noise * noise)).log10()
+    }
+}

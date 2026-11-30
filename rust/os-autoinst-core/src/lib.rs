@@ -11,6 +11,8 @@
 use libc::{c_char, c_double, c_float, c_int, c_long, c_uchar, c_uint, size_t};
 use std::cell::RefCell;
 
+pub mod ast2100;
+#[cfg(test)]
 pub mod corpus;
 pub mod delegate;
 pub mod image;
@@ -184,7 +186,7 @@ pub unsafe extern "C" fn image_scale(image: *mut Image, width: c_int, height: c_
 
 #[export_name = "_Z16image_similarityP5ImageS0_"]
 pub unsafe extern "C" fn image_similarity(a: *mut Image, b: *mut Image) -> c_double {
-    delegate::similarity(&*a, &*b)
+    (*a).similarity(&*b)
 }
 
 // ---- rectangle and pixel operations (ported) -------------------------------
@@ -411,7 +413,7 @@ pub unsafe extern "C" fn image_map_raw_data_ast2100(
     len: size_t,
 ) {
     let bytes = std::slice::from_raw_parts(data, len);
-    delegate::decode_ast2100(&mut *image, bytes);
+    ast2100::decode(&mut *image, bytes);
 }
 
 #[cfg(test)]

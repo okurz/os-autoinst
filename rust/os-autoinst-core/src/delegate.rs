@@ -9,8 +9,7 @@
 use crate::image::Image;
 use crate::legacy::{
     legacy_image_destroy, legacy_image_new, legacy_image_raw_pixels, legacy_image_read,
-    legacy_image_scale, legacy_image_search, legacy_image_set_raw, legacy_image_similarity,
-    legacy_image_write, LegacyImage,
+    legacy_image_scale, legacy_image_search, legacy_image_set_raw, legacy_image_write, LegacyImage,
 };
 use libc::{c_double, c_int, c_long, size_t};
 
@@ -98,14 +97,6 @@ pub fn scale(image: &Image, width: c_int, height: c_int) -> Image {
     with_legacy(image, |legacy| unsafe {
         let scaled = legacy_image_scale(legacy, width, height);
         from_legacy(scaled)
-    })
-}
-
-pub fn similarity(a: &Image, b: &Image) -> c_double {
-    with_legacy(a, |a_legacy| {
-        with_legacy(b, |b_legacy| unsafe {
-            legacy_image_similarity(a_legacy, b_legacy)
-        })
     })
 }
 
