@@ -55,36 +55,27 @@ subtest 'valid component implementation resolution' => sub {
 };
 
 subtest 'leaf tool implementations resolve and default to legacy' => sub {
-    my $code = '
-        use strict;
-        use warnings;
-        require "$ARGV[0]";
-        my $videoencoder = main::get_component_impl("videoencoder");
-        my $snd2png = main::get_component_impl("snd2png");
-        my $debugviewer = main::get_component_impl("debugviewer");
-        print "VIDEOENCODER=$videoencoder\\n";
-        print "SND2PNG=$snd2png\\n";
-        print "DEBUGVIEWER=$debugviewer\\n";
-    ';
-    my $sub_out = qx{$^X -Ilib -I. -e '$code' "$script" 2>&1};
-    like $sub_out, qr/VIDEOENCODER=legacy/, 'videoencoder defaults to legacy';
-    like $sub_out, qr/SND2PNG=legacy/, 'snd2png defaults to legacy';
-    like $sub_out, qr/DEBUGVIEWER=legacy/, 'debugviewer defaults to legacy';
+    my $workdir = tempdir(CLEANUP => 1);
+    my $out = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" CASEDIR="$data_dir" BACKEND=null _EXIT_AFTER_SCHEDULE=1 2>&1};
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_VIDEOENCODER=legacy/, 'videoencoder defaults to legacy';
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_SND2PNG=legacy/, 'snd2png defaults to legacy';
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_DEBUGVIEWER=legacy/, 'debugviewer defaults to legacy';
 };
 
 subtest 'leaf tool implementations reject foreign values' => sub {
+    my $workdir = tempdir(CLEANUP => 1);
     local $ENV{OS_AUTOINST_IMPL_DEBUGVIEWER} = 'rust';
-    my $out = qx{$^X -Ilib -I. $script 2>&1};
+    my $out = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" 2>&1};
     isnt $?, 0, 'debugviewer rejects the rust implementation';
     like $out, qr/Invalid implementation for OS_AUTOINST_IMPL_DEBUGVIEWER: 'rust'.*legacy, python/, 'error names the allowed values';
 
     local $ENV{OS_AUTOINST_IMPL_DEBUGVIEWER} = 'python';
-    my $accepted = qx{$^X -Ilib -I. $script 2>&1};
+    my $accepted = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" CASEDIR="$data_dir" BACKEND=null _EXIT_AFTER_SCHEDULE=1 2>&1};
     like $accepted, qr/OS_AUTOINST_IMPL_DEBUGVIEWER=python/, 'debugviewer accepts python';
     like $accepted, qr/OS_AUTOINST_IMPL_SND2PNG=legacy/, 'snd2png keeps its legacy default';
 
     local $ENV{OS_AUTOINST_IMPL_SND2PNG} = 'python';
-    my $rejected = qx{$^X -Ilib -I. $script 2>&1};
+    my $rejected = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" 2>&1};
     isnt $?, 0, 'snd2png rejects the python implementation';
     like $rejected, qr/Invalid implementation for OS_AUTOINST_IMPL_SND2PNG: 'python'.*legacy, rust/, 'error names the allowed values';
 };
