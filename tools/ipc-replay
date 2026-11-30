@@ -23,12 +23,12 @@ my $normalize_mode;
 my $help;
 
 GetOptions(
-    'socket=s'    => \$socket_path,
-    'listen=s'    => \$listen_path,
-    'exec=s'      => \$exec_cmd,
-    'diff'        => \$diff_mode,
-    'normalize'   => \$normalize_mode,
-    'help|h|?'    => \$help,
+    'socket=s' => \$socket_path,
+    'listen=s' => \$listen_path,
+    'exec=s' => \$exec_cmd,
+    'diff' => \$diff_mode,
+    'normalize' => \$normalize_mode,
+    'help|h|?' => \$help,
 ) or usage(1);
 
 sub usage ($exit_code = 0) {
@@ -47,8 +47,6 @@ Options:
 EOF
     exit $exit_code;
 }
-
-usage(0) if $help;
 
 sub normalize_data ($data) {
     if (ref $data eq 'HASH') {
@@ -97,7 +95,7 @@ sub read_transcript ($file) {
     return @records;
 }
 
-if ($normalize_mode) {
+sub run_normalize () {
     my $file = shift @ARGV or usage(1);
     my $cjx = Cpanel::JSON::XS->new->canonical->utf8;
     for my $rec (read_transcript($file)) {
@@ -107,7 +105,7 @@ if ($normalize_mode) {
     exit 0;
 }
 
-if ($diff_mode || @ARGV >= 2) {
+sub run_diff () {
     my $file1 = shift @ARGV or usage(1);
     my $file2 = shift @ARGV or usage(1);
     my @rec1 = read_transcript($file1);
@@ -124,81 +122,94 @@ if ($diff_mode || @ARGV >= 2) {
             $diff_count++;
         }
     }
-    exit($diff_count ? 1 : 0);
-}
-
-my $transcript_file = shift @ARGV or usage(1);
-my @records = read_transcript($transcript_file);
-
-my $sock;
-my $child_pid;
-
-if ($exec_cmd) {
-    my $child_sock;
-    socketpair($child_sock, $sock, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or die "socketpair: $!\n";
-    $child_sock->autoflush(1);
-    $sock->autoflush(1);
-    $child_pid = fork;
-    die "fork failed: $!\n" unless defined $child_pid;
-    if ($child_pid == 0) {
-        close $sock;
-        $ENV{OS_AUTOINST_IPC_FD} = fileno($child_sock);
-        exec $exec_cmd or die "exec failed: $!\n";
+    if ($diff_count) {
+        exit 1;
     }
-    close $child_sock;
+    exit 0;
 }
-elsif ($listen_path) {
-    unlink $listen_path if -e $listen_path;
-    my $listener = IO::Socket::UNIX->new(
-        Local  => $listen_path,
-        Type   => SOCK_STREAM,
-        Listen => 1,
-    ) or die "Cannot listen on '$listen_path': $!\n";
-    $sock = $listener->accept() or die "Accept failed: $!\n";
-}
-elsif ($socket_path) {
-    $sock = IO::Socket::UNIX->new(
-        Peer => $socket_path,
-        Type => SOCK_STREAM,
-    ) or die "Cannot connect to '$socket_path': $!\n";
-}
-else {
+
+sub setup_replay_socket () {
+    if ($exec_cmd) {
+        my ($child_sock, $sock);
+        socketpair $child_sock, $sock, AF_UNIX, SOCK_STREAM, PF_UNSPEC or die "socketpair: $!\n";
+        $child_sock->autoflush(1);
+        $sock->autoflush(1);
+        my $child_pid = fork;
+        die "fork failed: $!\n" unless defined $child_pid;
+        if ($child_pid == 0) {
+            close $sock;
+            $ENV{OS_AUTOINST_IPC_FD} = fileno $child_sock;
+            exec $exec_cmd or die "exec failed: $!\n";
+        }
+        close $child_sock;
+        return ($sock, $child_pid);
+    }
+    if ($listen_path) {
+        unlink $listen_path if -e $listen_path;
+        my $listener = IO::Socket::UNIX->new(
+            Local => $listen_path,
+            Type => SOCK_STREAM,
+            Listen => 1,
+        ) or die "Cannot listen on '$listen_path': $!\n";
+        my $sock = $listener->accept or die "Accept failed: $!\n";
+        return ($sock, undef);
+    }
+    if ($socket_path) {
+        my $sock = IO::Socket::UNIX->new(
+            Peer => $socket_path,
+            Type => SOCK_STREAM,
+        ) or die "Cannot connect to '$socket_path': $!\n";
+        return ($sock, undef);
+    }
     die "Either --socket, --listen, --exec, or --diff must be specified\n";
 }
 
-$sock->autoflush(1);
-my $mismatches = 0;
-my $replayed_count = 0;
+sub run_replay () {
+    my $transcript_file = shift @ARGV or usage(1);
+    my @records = read_transcript($transcript_file);
 
-for my $rec (@records) {
-    my $dir = $rec->{dir} // '';
-    my $msg = $rec->{msg} // {};
+    my ($sock, $child_pid) = setup_replay_socket;
+    $sock->autoflush(1);
+    my $mismatches = 0;
+    my $replayed_count = 0;
 
-    if ($dir eq 'send') {
-        myjsonrpc::send_json($sock, $msg);
-    }
-    elsif ($dir eq 'recv') {
-        my $actual = myjsonrpc::read_json($sock);
-        my $expected_norm = format_canonical($msg);
-        my $actual_norm = format_canonical($actual);
-        if ($expected_norm ne $actual_norm) {
-            print STDERR "Response mismatch at step $replayed_count:\n";
-            print STDERR diff(\$expected_norm, \$actual_norm, {STYLE => 'Unified'});
-            $mismatches++;
+    for my $rec (@records) {
+        my $dir = $rec->{dir} // '';
+        my $msg = $rec->{msg} // {};
+
+        if ($dir eq 'send') {
+            myjsonrpc::send_json($sock, $msg);
         }
-        $replayed_count++;
+        elsif ($dir eq 'recv') {
+            my $actual = myjsonrpc::read_json($sock);
+            my $expected_norm = format_canonical($msg);
+            my $actual_norm = format_canonical($actual);
+            if ($expected_norm ne $actual_norm) {
+                print STDERR "Response mismatch at step $replayed_count:\n";
+                print STDERR diff(\$expected_norm, \$actual_norm, {STYLE => 'Unified'});
+                $mismatches++;
+            }
+            $replayed_count++;
+        }
     }
+
+    close $sock;
+    waitpid $child_pid, 0 if $child_pid;
+
+    if ($mismatches > 0) {
+        print STDERR "Replay finished with $mismatches mismatch(es)\n";
+        exit 1;
+    }
+
+    print "Replay finished successfully: $replayed_count response(s) verified\n";
+    exit 0;
 }
 
-close $sock;
-if ($child_pid) {
-    waitpid $child_pid, 0;
+sub main () {
+    usage(0) if $help;
+    run_normalize if $normalize_mode;
+    run_diff if $diff_mode || @ARGV >= 2;
+    run_replay;
 }
 
-if ($mismatches > 0) {
-    print STDERR "Replay finished with $mismatches mismatch(es)\n";
-    exit 1;
-}
-
-print "Replay finished successfully: $replayed_count response(s) verified\n";
-exit 0;
+main;

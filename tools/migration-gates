@@ -154,7 +154,7 @@ package_gates() {
         s0)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/24-myjsonrpc.t t/24-myjsonrpc-debug.t t/24-myjsonrpc-debug-var.t t/24-myjsonrpc-transcript.t t/16-send_with_fd.t t/14-isotovideo.t t/50-ipc-replay.t" || return 1
+            perl_tests "t/24-myjsonrpc.t t/24-myjsonrpc-debug.t t/24-myjsonrpc-debug-var.t t/24-myjsonrpc-transcript.t t/16-send_with_fd.t t/14-isotovideo.t t/50-ipc-replay.t t/50-artifact-diff.t" || return 1
             python_coverage || return 1
             rust_gates
             ;;
