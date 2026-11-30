@@ -1,12 +1,12 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-import io
 from pathlib import Path
 
 import os_autoinst
+import pytest
+from os_autoinst import log
 from os_autoinst.ipc import decode_message, encode_message
-from os_autoinst.log import format_log_entry, write_log
 from os_autoinst.osutils import ensure_dir, is_executable
 from os_autoinst.state import ComponentState
 from os_autoinst.vars import Vars
@@ -45,15 +45,11 @@ def test_vars_manipulation(tmp_path: Path) -> None:
     assert loaded.to_dict() == v.to_dict()
 
 
-def test_log_formatting() -> None:
-    assert format_log_entry("test message") == "[info] test message"
-    assert format_log_entry("warning", level="warn") == "[warn] warning"
-
-    buf = io.StringIO()
-    write_log(buf, "default message")
-    write_log(buf, "custom message", level="debug")
-    lines = buf.getvalue().splitlines()
-    assert lines == ["[info] default message", "[debug] custom message"]
+def test_log_formatting(capsys: pytest.CaptureFixture[str]) -> None:
+    log.fctinfo("test message", "skeleton")
+    err = capsys.readouterr().err
+    assert "[info] [pid:" in err
+    assert "::: skeleton: test message" in err
 
 
 def test_component_state() -> None:
