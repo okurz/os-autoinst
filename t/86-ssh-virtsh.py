@@ -234,16 +234,29 @@ def test_ssh_virtsh_uefi_loader():
         "test -e /usr/share/qemu/ovmf-x86_64-ms-code.bin",
     ]
 
+    def no_secure_boot_present(cmd, **kwargs):
+        backend.ssh_cmds.append((cmd, kwargs))
+        return 0 if cmd == "test -e /usr/share/qemu/ovmf-x86_64-4m-code.bin" else 1
+
+    backend.ssh_cmds.clear()
+    backend.run_ssh_cmd = no_secure_boot_present
     no_secure_boot = SshVirtsh(
         "svirt",
         {"hostname": "vm-host"},
         backend=backend,
         variables={**variables, "UEFI_SECURE_BOOT": 0},
     )
-    assert no_secure_boot.ovmf_locations()[0] == "/usr/share/qemu/ovmf-x86_64-4m-code.bin"
+    assert "<loader>/usr/share/qemu/ovmf-x86_64-4m-code.bin</loader>" in no_secure_boot.domain_xml_string()
+    assert [cmd for cmd, _kwargs in backend.ssh_cmds] == ["test -e /usr/share/qemu/ovmf-x86_64-4m-code.bin"]
     assert virtsh.ovmf_locations()[0] == "/usr/share/qemu/ovmf-x86_64-ms-4m-code.bin"
 
-    for extra in ({"ARCH": "s390x"}, {"VIRSH_VMM_FAMILY": "hyperv"}, {"UEFI": 0}):
+    vmware_credentials = {"VMWARE_HOST": "esx-host", "VMWARE_PASSWORD": "vmware-password"}
+    for extra in (
+        {"ARCH": "s390x"},
+        {"VIRSH_VMM_FAMILY": "hyperv"},
+        {"VIRSH_VMM_FAMILY": "vmware", **vmware_credentials},
+        {"UEFI": 0},
+    ):
         backend.ssh_cmds.clear()
         skipped = SshVirtsh(
             "svirt",
@@ -446,7 +459,7 @@ def test_ssh_virtsh_define_and_start(capsys):
     assert "vnc-secret" not in logged
     assert "passwd='[masked]'" in logged
     assert "passwd='vnc-secret'" in backend.channel.written[0]
-    assert virtsh._masked_xml("<domain/>") == "<domain/>"
+    assert virtsh._masked_xml("<graphics passwd='vnc-secret'/>") == "<graphics passwd='[masked]'/>"
 
     xml_file = "/var/lib/libvirt/images/openQA-SUT-1.xml"
     assert backend.stopped_svirt == 1
@@ -496,29 +509,40 @@ def test_ssh_virtsh_define_and_start_failures():
         with pytest.raises(SshVirtshError, match=expected):
             virtsh.define_and_start()
 
+    backend.run_ssh_cmd_result = (1, "", "bad config passwd='define-secret'")
+    with pytest.raises(SshVirtshError) as define_error:
+        virtsh.define_and_start()
+    assert "passwd='[masked]'" in str(define_error.value)
+    assert "define-secret" not in str(define_error.value)
+
     def start_fails(cmd, **kwargs):
         backend.ssh_cmds.append((cmd, kwargs))
         if " define " in cmd:
             return (0, "", "")
         if " start " in cmd:
             return 1
-        return (0, "<domain type='kvm'><name>openQA-SUT-1</name></domain>", "")
+        return (0, "<domain type='kvm'><graphics passwd='dump-secret'/></domain>", "")
 
     backend.run_ssh_cmd = start_fails
-    with pytest.raises(SshVirtshError, match=r"virsh start failed: 1\n\nvirsh domain XML:"):
+    with pytest.raises(SshVirtshError, match=r"virsh start failed: 1\n\nvirsh domain XML:") as start_error:
         virtsh.define_and_start()
+    assert "passwd='[masked]'" in str(start_error.value)
+    assert "dump-secret" not in str(start_error.value)
 
     def no_domain_id(cmd, **kwargs):
+        backend.ssh_cmds.append((cmd, kwargs))
         if " define " in cmd:
             return (0, "", "")
         if " start " in cmd:
             return 0
-        return (0, "<domain type='kvm'><name>openQA-SUT-1</name></domain>", "")
+        return (0, "<domain type='kvm'><graphics passwd='dump-secret'/></domain>", "")
 
     backend.run_ssh_cmd = no_domain_id
     virtsh.variables["VMWARE_VNC_OVER_WS"] = 1
-    with pytest.raises(SshVirtshError, match="virsh domain XML does not specify VM ID"):
+    with pytest.raises(SshVirtshError, match="virsh domain XML does not specify VM ID") as vm_id_error:
         virtsh.define_and_start(pre_cleanup=False)
+    assert "passwd='[masked]'" in str(vm_id_error.value)
+    assert "dump-secret" not in str(vm_id_error.value)
 
     virtsh.variables.pop("VMWARE_VNC_OVER_WS")
     virtsh.define_and_start(pre_cleanup=False)

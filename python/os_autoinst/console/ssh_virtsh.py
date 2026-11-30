@@ -9,6 +9,7 @@ from typing import override
 
 from os_autoinst import log
 from os_autoinst.backend.errors import BackendError
+from os_autoinst.backend.qemu import OVMF_LOCATIONS
 from os_autoinst.console.base import Console
 from os_autoinst.console.ssh_screen import SshScreen
 
@@ -17,13 +18,6 @@ DEFAULT_SERIAL_PORT = 1
 DEFAULT_SERIAL_DEVICE = "console"
 MIN_CMD_OUTPUT_PARTS = 3
 DOMAIN_ID_PATTERN = re.compile(r"<domain\b[^>]*\bid=['\"]([^'\"]+)['\"]")
-UEFI_FIRMWARE_LOCATIONS = [
-    "/usr/share/qemu/ovmf-x86_64-ms-4m-code.bin",
-    "/usr/share/qemu/ovmf-x86_64-ms-code.bin",
-    "/usr/share/edk2.git/ovmf-x64/OVMF_CODE-pure-efi.fd",
-    "/usr/share/edk2/ovmf/OVMF_CODE.fd",
-    "/usr/share/OVMF/OVMF_CODE.fd",
-]
 UEFI_FIRMWARE_LOCATIONS_NO_SECURE_BOOT = [
     "/usr/share/qemu/ovmf-x86_64-4m-code.bin",
     "/usr/share/qemu/ovmf-x86_64-ms-code.bin",
@@ -199,7 +193,7 @@ class SshVirtsh(Console):
     def ovmf_locations(self) -> list[str]:
         """Return the UEFI firmware candidates for the configured secure boot setting."""
         if self.variables.get("UEFI_SECURE_BOOT", 1):
-            return UEFI_FIRMWARE_LOCATIONS
+            return list(OVMF_LOCATIONS)
         return UEFI_FIRMWARE_LOCATIONS_NO_SECURE_BOOT
 
     def _uefi_loader(self) -> str:
@@ -370,7 +364,7 @@ class SshVirtsh(Console):
         virsh = self.virsh()
         ret, _stdout, stderr = self.run_cmd(f"{virsh} define {xml_file}", wantarray=True)
         if ret:
-            detail = str(stderr or "").rstrip() or f"exit code {ret}"
+            detail = self._masked_xml(str(stderr or "").rstrip()) or f"exit code {ret}"
             msg = f"virsh define failed: {detail}"
             raise SshVirtshError(msg)
 
@@ -378,11 +372,14 @@ class SshVirtsh(Console):
         log.diag(f"Dump actually used libvirt configuration file {'(broken)' if ret else '(working)'}")
         config = self.get_cmd_output(f"{virsh} dumpxml {self.name}")
         if ret:
-            msg = f"virsh start failed: {ret}\n\nvirsh domain XML:\n{config}"
+            msg = f"virsh start failed: {ret}\n\nvirsh domain XML:\n{self._masked_xml(str(config))}"
             raise SshVirtshError(msg)
         vm_id = self._domain_id(config)
         if not vm_id and self.variables.get("VMWARE_VNC_OVER_WS"):
-            msg = f"virsh domain XML does not specify VM ID which is required from VNC over WebSockets:\n{config}"
+            msg = (
+                "virsh domain XML does not specify VM ID which is required from VNC over WebSockets:\n"
+                f"{self._masked_xml(str(config))}"
+            )
             raise SshVirtshError(msg)
         self.variables["VIRSH_VM_ID"] = vm_id
 
