@@ -258,6 +258,17 @@ def test_tap_vlans_are_released_unless_stop_only_qemu():
     backend._release_tap_networks()
     assert backend.allocated_networks == 0
 
+    backend.allocated_networks = 1
+    backend.allocated_tap_devices = ["tap0"]
+    backend.allocated_vlan_tags = ["0"]
+
+    def missing_busctl(_fn, *_args):
+        raise FileNotFoundError(2, "No such file or directory", "busctl")
+
+    backend._dbus_call = missing_busctl
+    backend._release_tap_networks()
+    assert backend.allocated_networks == 0
+
 
 def test_close_pipes():
     backend = QemuBackend()

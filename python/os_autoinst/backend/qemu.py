@@ -1011,7 +1011,7 @@ class QemuBackend(Backend):
         if self.stop_only_qemu:
             return
         for index in range(self.allocated_networks):
-            with contextlib.suppress(RuntimeError):
+            with contextlib.suppress(RuntimeError, OSError):
                 self._dbus_call("unset_vlan", self.allocated_tap_devices[index], self.allocated_vlan_tags[index])
         self.allocated_networks = 0
 
@@ -1091,6 +1091,10 @@ class QemuBackend(Backend):
         """Normalize job variables, boot settings, and network configuration."""
         check_firmware(self.variables)
         check_laptop(self.variables)
+
+        virtio_console = self.variables.get("VIRTIO_CONSOLE")
+        if str("" if virtio_console is None else virtio_console) != "0":
+            self.variables["VIRTIO_CONSOLE"] = 1
 
         bootfrom = QemuBuilder._bootfrom(self.variables)  # ruff: ignore[private-member-access]
 
@@ -1397,6 +1401,7 @@ class QemuBackend(Backend):
         try:
             ret = self.select_console({"testapi_console": "sut"})
             if isinstance(ret, dict) and ret.get("error"):
+                log.fctinfo(f"VNC port details:\n{osutils.port_details(vncport)}")
                 msg = str(ret["error"])
                 raise RuntimeError(msg)
         except LegacyConsoleError:

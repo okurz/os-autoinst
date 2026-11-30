@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock, builtin-lambda-argument-shadowing, unnecessary-lambda]
+import json
+import os
+import shutil
 import socket
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+from pathlib import Path
 
 import pytest
 from os_autoinst.backend import qemu as qemu_module
@@ -18,6 +23,53 @@ from os_autoinst.backend.qemu import (
 from os_autoinst.console.base import Console
 from os_autoinst.console.registry import ConsoleRegistry
 from os_autoinst.qemu.builder import QemuBuilder
+
+# Runs the real `backend::qemu->start_qemu` with the same variable fixture and mocks the
+# process, QMP, storage and console side effects, then prints the Perl builder's command
+# line NUL-separated for a token-exact comparison.
+PERL_QEMU_ORACLE = r"""
+use strict;
+use warnings;
+use backend::qemu;
+use bmwqemu;
+use distribution;
+use Test::MockModule;
+use Test::MockObject;
+use Mojo::JSON qw(decode_json);
+
+my ($vars_file, $workdir) = @ARGV;
+open my $fh, '<', $vars_file or die "open $vars_file: $!";
+my $json = do { local $/; <$fh> };
+close $fh;
+%bmwqemu::vars = %{decode_json($json)};
+chdir $workdir or die "chdir $workdir: $!";
+bmwqemu::init_logger();
+
+my $proc = Test::MockModule->new('OpenQA::Qemu::Proc');
+$proc->redefine(exec_qemu => sub { undef });
+$proc->redefine(connect_qmp => sub { undef });
+$proc->redefine(init_blockdev_images => sub { $_[0] });
+$proc->redefine(configure_controllers => sub { $_[0] });
+$proc->redefine(configure_blockdevs => sub { $_[0] });
+$proc->redefine(configure_pflash => sub { $_[0] });
+my $jsonrpc = Test::MockModule->new('myjsonrpc');
+$jsonrpc->redefine(read_json => sub { undef });
+my $backend_mock = Test::MockModule->new('backend::qemu', no_auto => 1);
+$backend_mock->redefine(handle_qmp_command => sub { undef });
+$backend_mock->mock(select_console => undef);
+my $distri = Test::MockModule->new('distribution');
+$distri->redefine(add_console => sub {
+        my $console = Test::MockObject->new();
+        $console->set_true('backend');
+        return $console;
+});
+$testapi::distri = distribution->new;
+
+my $backend = backend::qemu->new();
+($backend->{"select_$_"} = Test::MockObject->new)->set_true('add') for qw(read write);
+$backend->start_qemu() or die 'start_qemu failed';
+print join("\0", $backend->{proc}->gen_cmdline);
+"""
 
 
 class DummyConsole(Console):
@@ -287,9 +339,8 @@ def test_start_qemu_minimal_execution(tmp_path, monkeypatch):
     assert backend.select_write.get_name(42) == "qemu::start_qemu::qemu_pipe"
 
 
-def test_start_qemu_argv_matches_the_perl_oracle(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    backend = QemuBackend({
+def test_start_qemu_argv_matches_the_perl_builder(tmp_path, monkeypatch):
+    fixture = {
         "ARCH": "x86_64",
         "QEMUCPUS": 2,
         "QEMURAM": 1024,
@@ -299,59 +350,52 @@ def test_start_qemu_argv_matches_the_perl_oracle(tmp_path, monkeypatch):
         "QEMU_VIRTIO_RNG": 0,
         "BOOTFROM": "d",
         "QEMU_APPEND": "version -M ?",
-    })
+    }
+    qemu_bin = "/usr/bin/qemu-system-x86_64"
+    monkeypatch.setenv("QEMU", qemu_bin)
 
-    def fake_init() -> tuple[str, str]:
-        backend.qemu_version = "8.2.0"
-        backend.proc.qemu_bin = "/usr/bin/qemu-system-x86_64"
-        backend.proc.qemu_img_bin = "/usr/bin/qemu-img"
-        return "/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img"
-
+    workdir = tmp_path / "python"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    backend = QemuBackend(dict(fixture))
     captured: list[str] = []
-    monkeypatch.setattr(backend, "_init_qemu_binaries", fake_init)
     for name in ("configure_controllers", "configure_blockdevs", "configure_pflash", "init_blockdev_images"):
         monkeypatch.setattr(backend.proc, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(backend.proc, "exec_qemu", lambda cmdline: captured.extend(cmdline) or 42)
     monkeypatch.setattr(backend.proc, "connect_qmp", FakeQmp)
-    monkeypatch.setattr(qemu_module.osutils, "run", lambda *args: (0, ""))
 
     backend.start_qemu()
 
-    assert captured == [
-        "/usr/bin/qemu-system-x86_64",
-        "-device",
-        "VGA,edid=on,xres=1024,yres=768",
-        "-only-migratable",
-        "-chardev",
-        "ringbuf,id=serial0,logfile=serial0,logappend=on",
-        "-serial",
-        "chardev:serial0",
-        "-audiodev",
-        "none,id=snd0",
-        "-device",
-        "intel-hda",
-        "-device",
-        "hda-output,audiodev=snd0",
-        "-m",
-        "1024",
-        "-netdev",
-        "user,id=qanet0",
-        "-device",
-        "virtio-net,netdev=qanet0,mac=52:54:00:12:34:56",
-        "-boot",
-        "order=d",
-        "-smp",
-        "2",
-        "-no-shutdown",
-        "-chardev",
-        "socket,path=qmp_socket,server=on,wait=off,id=qmp_socket,logfile=qmp_socket.log,logappend=on",
-        "-qmp",
-        "chardev:qmp_socket",
-        "-S",
-        "-version",
-        "-M",
-        "?",
-    ]
+    oracle_dir = tmp_path / "perl"
+    oracle_dir.mkdir()
+    (oracle_dir / "testresults").mkdir()
+    vars_file = oracle_dir / "vars.json"
+    vars_file.write_text(json.dumps(fixture), encoding="utf-8")
+    script = oracle_dir / "oracle.pl"
+    script.write_text(PERL_QEMU_ORACLE, encoding="utf-8")
+    repo_root = Path(__file__).resolve().parents[1]
+    perl = shutil.which("perl")
+    assert perl is not None
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+        [
+            perl,
+            f"-I{repo_root}",
+            f"-I{repo_root / 'external/os-autoinst-common/lib'}",
+            str(script),
+            str(vars_file),
+            str(oracle_dir),
+        ],
+        cwd=repo_root,
+        env=dict(os.environ),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    expected = result.stdout.split("\0")
+    assert captured == expected
+    assert captured[0] == qemu_bin
 
 
 def test_start_qemu_defaults_follow_bmwqemu(tmp_path, monkeypatch):
@@ -363,6 +407,14 @@ def test_start_qemu_defaults_follow_bmwqemu(tmp_path, monkeypatch):
     raid = QemuBackend({"ARCH": "x86_64", "RAIDLEVEL": 5})
     raid._prepare_settings()
     assert raid.variables["NUMDISKS"] == 4
+
+    disabled = QemuBackend({"ARCH": "x86_64", "VIRTIO_CONSOLE": 0})
+    disabled._prepare_settings()
+    assert disabled.variables["VIRTIO_CONSOLE"] == 0
+
+    enabled = QemuBackend({"ARCH": "x86_64", "VIRTIO_CONSOLE": 1})
+    enabled._prepare_settings()
+    assert enabled.variables["VIRTIO_CONSOLE"] == 1
 
 
 def test_ppc_floppy_is_not_gated_by_qemu_no_fdc_set():
@@ -405,7 +457,7 @@ def test_start_qemu_variants(tmp_path, monkeypatch):
 
     # 2. QEMU_ONLY_EXEC
     monkeypatch.setattr(qemu_module, "find_qemu_binary", lambda vars: "/usr/bin/qemu")
-    b_only_exec = QemuBackend({"QEMU_ONLY_EXEC": 1, "ARCH": "x86_64"})
+    b_only_exec = QemuBackend({"QEMU_ONLY_EXEC": 1, "ARCH": "x86_64", "VIRTIO_CONSOLE": 0})
     monkeypatch.setattr(b_only_exec.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(b_only_exec.proc, "exec_qemu", lambda cmd: 10)
     b_only_exec.start_qemu()
@@ -657,6 +709,24 @@ def test_add_network_devices_branches(tmp_path):
     ]
     assert option_values(builder.params, "-device") == [
         "virtio-net,netdev=qanet0,mac=52:54:00:12:34:56,bootindex=1,bus=pci.0,addr=0x3"
+    ]
+
+    backend_multi = QemuBackend({
+        "NICTYPE": "user",
+        "NICMODEL": "virtio-net",
+        "NICPCIADDR": 3,
+        "PXEBOOT": 1,
+    })
+    builder_multi = QemuBuilder()
+    backend_multi._add_network_devices(
+        builder_multi,
+        tmp_path / "raid",
+        {"count": 2, "nicmac": ["52:54:00:12:00:00", "52:54:00:12:00:01"]},
+    )
+    assert option_values(builder_multi.params, "-netdev") == ["user,id=qanet0", "user,id=qanet1"]
+    assert option_values(builder_multi.params, "-device") == [
+        "virtio-net,netdev=qanet0,mac=52:54:00:12:00:00,bootindex=1,bus=pci.0,addr=0x3",
+        "virtio-net,netdev=qanet1,mac=52:54:00:12:00:01,bootindex=2,bus=pci.0,addr=0x4",
     ]
 
     backend_tap = QemuBackend({"NICTYPE": "tap", "NICMODEL": "virtio-net"})
