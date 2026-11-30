@@ -246,7 +246,13 @@ package_gates() {
         s4-vmware) style_gates && compile_gate && perl_tests "t/27-consoles-vmware.t" ;;
         s4-s3270) style_gates && compile_gate && perl_tests "t/27-consoles-s3270.t" ;;
         s4-ssh) style_gates && compile_gate && perl_tests "t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-sshIucvconn.t t/27-consoles-sshX3270.t t/27-consoles-sshXtermIPMI.t t/27-consoles-sshXtermVt.t t/27-consoles-ssh_virtsh_sut.t t/31-sshSerial.t" ;;
-        s4-video-stream) style_gates && compile_gate && perl_tests "t/26-video_stream.t" ;;
+        s4-video-stream)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/26-video_stream.t" || return 1
+            python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py" \
+                t/103-video-stream-console.py
+            ;;
         s5)
             style_gates || return 1
             compile_gate || return 1
