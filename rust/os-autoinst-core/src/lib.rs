@@ -340,7 +340,7 @@ pub unsafe extern "C" fn image_fill_pixel(
         eprintln!("ERROR - fill_pixel: out of range");
         return;
     }
-    let bytes = std::slice::from_raw_parts(data, 4);
+    let bytes = std::slice::from_raw_parts(data, (*info).bytes_per_pixel() as usize);
     vnc::fill_pixel(
         target,
         bytes,
@@ -806,6 +806,9 @@ mod abi_tests {
 
             let target = image_new(8, 8);
             image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, 0, 2, 2);
+            let single_byte = image_vncinfo(false, false, 1, 0xff, 16, 0xff, 8, 0xff, 0);
+            image_fill_pixel(target, [7u8].as_ptr(), single_byte, 0, 0, 1, 1);
+            drop(Box::from_raw(single_byte));
             image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, -1, 0, 2, 2);
             image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, -1, 2, 2);
             image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, 8, 2, 2);
