@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Migration gates for plan 059: one entry point per work package.
+#
+#   tools/migration-gates --list
+#   tools/migration-gates <package>...
+#   GATES_DRY_RUN=1 tools/migration-gates s0     # print commands, run nothing
+#
+# Every gate writes to local/059-gates/<package>.log. Exit code 0 only when every gate of
+# every requested package passed; the first failing gate of a package stops that package
+# and the remaining packages still run.
+#
+# New code must reach COVERAGE_MIN (default 100) statement+branch coverage. Perl is
+# measured with Devel::Cover, Python with coverage.py --branch, Rust with cargo llvm-cov,
+# which this repository does not have installed yet: the Rust gate fails loudly instead of
+# silently skipping, because a silent skip is how a parity claim rots.
+set -uo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# fd 3 stays the terminal even while a package's output is redirected into its log, so
+# dry runs and skip notes remain visible.
+exec 3>&2
+
+log_dir=local/059-gates
+dry_run=${GATES_DRY_RUN:-0}
+coverage_min=${COVERAGE_MIN:-100}
+full_stack_lock=local/059-full-stack.lock
+log_file=
+failures=0
+
+packages=(
+    pilot integration
+    s0 s0b s1 s2a s2b s3 s4f s4-qemu
+    s4-svirt s4-generalhw s4-ipmi s4-s390x s4-spvm s4-pvm-hmc s4-vagrant s4-null s4-virt
+    s4-vmware s4-s3270 s4-ssh s4-video-stream
+    s5 s6 s7
+)
+
+usage() {
+    echo "usage: tools/migration-gates --list | <package>..." >&2
+    exit 2
+}
+
+run() {
+    local label=$1
+    shift
+    printf '\n### %s\n$ %s\n' "$label" "$*" >>"$log_file"
+    if [[ $dry_run == 1 ]]; then
+        printf '  %-18s %s\n' "$label" "$*" >&3
+        return 0
+    fi
+    "$@" >>"$log_file" 2>&1
+    local rc=$?
+    ((rc == 0)) && return 0
+    printf 'FAIL %-18s exit %d  (%s)\n' "$label" "$rc" "$log_file" >&2
+    return "$rc"
+}
+
+note() {
+    printf '  %-18s %s\n' "${1}" "${2:-skipped}" >&3
+    printf '\n### %s\n%s\n' "$1" "${2:-skipped}" >>"$log_file"
+}
+
+style_gates() {
+    run tidy tools/tidyall --git || return 1
+    run perl-style make test-perl-testsuite TESTS="xt/01-style.t xt/02-perlcritic.t" || return 1
+    [[ -d python ]] && { run python-style tools/check-python-style || return 1; }
+    return 0
+}
+
+compile_gate() { run compile make test-perl-testsuite TESTS="t/00-compile-check-all.t"; }
+
+perl_tests() { run perl-tests make test-perl-testsuite TESTS="$*"; }
+
+pytest_gates() { run pytest python3 -m pytest -q "$@"; }
+
+python_coverage() {
+    if [[ ! -d python/os_autoinst ]]; then
+        note python-coverage "python/os_autoinst absent yet"
+        return 0
+    fi
+    run py-coverage python3 -m coverage run --branch --source=python/os_autoinst \
+        -m pytest -q "${@:-t}" || return 1
+    run py-coverage-report python3 -m coverage report --branch --fail-under="$coverage_min"
+}
+
+rust_gates() {
+    if [[ ! -f rust/Cargo.toml ]]; then
+        note rust-gates "rust/Cargo.toml absent yet"
+        return 0
+    fi
+    run cargo-test cargo test --manifest-path rust/Cargo.toml --all-targets || return 1
+    run cargo-clippy cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings || return 1
+    rust_coverage
+}
+
+rust_coverage() {
+    local json=$log_dir/rust-coverage.json
+    if ! cargo llvm-cov --version >/dev/null 2>&1; then
+        printf 'FAIL %-18s %s\n' rust-coverage "cargo-llvm-cov missing: cargo install cargo-llvm-cov" >&2
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        printf 'FAIL %-18s %s\n' rust-coverage "jq missing, needed to assert branch coverage" >&2
+        return 1
+    fi
+    # openSUSE ships llvm-cov/llvm-profdata versioned (llvm-cov-23) while cargo-llvm-cov
+    # looks for the unversioned names, so point it at what exists instead of requiring
+    # symlinks; an explicit LLVM_COV/LLVM_PROFDATA always wins.
+    if [[ -z ${LLVM_COV:-} ]] && ! command -v llvm-cov >/dev/null 2>&1 &&
+        command -v llvm-cov-23 >/dev/null 2>&1; then
+        export LLVM_COV=llvm-cov-23
+    fi
+    if [[ -z ${LLVM_PROFDATA:-} ]] && ! command -v llvm-profdata >/dev/null 2>&1 &&
+        command -v llvm-profdata-23 >/dev/null 2>&1; then
+        export LLVM_PROFDATA=llvm-profdata-23
+    fi
+    # Recorded decision D24: cargo-llvm-cov has no --fail-under-branches and measures no
+    # branches unless rustc is told to, so branch counting is switched on here and asserted
+    # below; zero counted branches fails the gate instead of passing as "nothing to measure".
+    # RUSTC_BOOTSTRAP applies to this coverage run only, never to a packaged build.
+    run cargo-coverage env RUSTC_BOOTSTRAP=1 \
+        RUSTFLAGS="${RUSTFLAGS:-} -Zcoverage-options=branch" \
+        cargo llvm-cov --manifest-path rust/Cargo.toml --json --output-path "$json" || return 1
+    if ! jq -e --argjson min "$coverage_min" '
+        .data[0].totals as $t
+        | ($t.branches.count > 0)
+          and ($t.lines.percent >= $min)
+          and ($t.functions.percent >= $min)
+          and ($t.branches.percent >= $min)' "$json" >/dev/null 2>&1; then
+        printf 'FAIL %-18s %s\n' rust-coverage \
+            "under ${coverage_min}%% or no branches measured: $(jq -c '.data[0].totals | {lines: .lines.percent, functions: .functions.percent, branches: .branches}' "$json" 2>/dev/null)" >&2
+        return 1
+    fi
+}
+
+full_stack() {
+    mkdir -p "$(dirname "$full_stack_lock")"
+    run full-stack flock "$full_stack_lock" \
+        make test-perl-testsuite TESTS="t/99-full-stack.t"
+}
+
+package_gates() {
+    case $1 in
+        pilot)
+            style_gates || return 1
+            compile_gate
+            ;;
+        integration)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "xt/05-pod.t xt/27-make-update-deps.t xt/30-make.t"
+            ;;
+        s0)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/24-myjsonrpc.t t/24-myjsonrpc-debug.t t/24-myjsonrpc-debug-var.t t/16-send_with_fd.t t/14-isotovideo.t" || return 1
+            python_coverage || return 1
+            rust_gates
+            ;;
+        s0b)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/12-bmwqemu.t t/15-logging.t t/16-send_with_fd.t t/13-osutils.t" || return 1
+            python_coverage t
+            ;;
+        s1)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/26-video_stream.t t/47-snd2png.t t/14-debugging-tools.t" || return 1
+            rust_gates
+            ;;
+        s2a | s2b)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t" || return 1
+            rust_gates
+            ;;
+        s3)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/07-commands.t t/19-isotovideo-command-processing.t" || return 1
+            python_coverage t
+            ;;
+        s4f)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/18-backend-qemu.t t/18-qemu.t t/18-qemu-options.t t/29-backend-driver.t t/23-baseclass.t t/32-console_proxy.t" || return 1
+            python_coverage t
+            ;;
+        s4-qemu)
+            package_gates s4f || return 1
+            full_stack
+            ;;
+        s4-svirt) style_gates && compile_gate && perl_tests "t/22-svirt.t t/29-backend-svirt.t" ;;
+        s4-generalhw) style_gates && compile_gate && perl_tests "t/29-backend-generalhw.t" ;;
+        s4-ipmi) style_gates && compile_gate && perl_tests "t/29-backend-ipmi.t" ;;
+        s4-s390x) style_gates && compile_gate && perl_tests "t/29-backend-s390x.t" ;;
+        s4-spvm) style_gates && compile_gate && perl_tests "t/25-spvm.t t/29-backend-spvm.t" ;;
+        s4-pvm-hmc) style_gates && compile_gate && note pvm-hmc-tests "no existing test for backend/pvm_hmc.pm" ;;
+        s4-vagrant) style_gates && compile_gate && perl_tests "t/33-vagrant.t" ;;
+        s4-null) style_gates && compile_gate && perl_tests "t/29-backend-null.t" ;;
+        s4-virt) style_gates && compile_gate && note virt-tests "no existing test for backend/virt.pm" ;;
+        s4-vmware) style_gates && compile_gate && perl_tests "t/27-consoles-vmware.t" ;;
+        s4-s3270) style_gates && compile_gate && perl_tests "t/27-consoles-s3270.t" ;;
+        s4-ssh) style_gates && compile_gate && perl_tests "t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-sshIucvconn.t t/27-consoles-sshX3270.t t/27-consoles-sshXtermIPMI.t t/27-consoles-sshXtermVt.t t/27-consoles-ssh_virtsh_sut.t t/31-sshSerial.t" ;;
+        s4-video-stream) style_gates && compile_gate && perl_tests "t/26-video_stream.t" ;;
+        s5)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/03-testapi.t t/08-autotest.t t/17-basetest.t t/05-distribution.t t/30-mmapi.t" || return 1
+            python_coverage t
+            ;;
+        s6)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/14-isotovideo.t t/20-openqa-isotovideo-utils.t t/21-needle-downloader.t t/39-dewebsockify.t t/44-llm-failure-analysis.t" || return 1
+            python_coverage t
+            ;;
+        s7)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "xt/05-pod.t xt/06-pod-coverage.t xt/27-make-update-deps.t xt/30-make.t"
+            ;;
+        *)
+            printf 'FAIL unknown package: %s (see --list)\n' "$1" >&2
+            return 1
+            ;;
+    esac
+}
+
+[[ $# -ge 1 ]] || usage
+if [[ $1 == --list ]]; then
+    printf '%s\n' "${packages[@]}"
+    exit 0
+fi
+
+mkdir -p "$log_dir"
+for package in "$@"; do
+    log_file=$log_dir/$package.log
+    printf '=== %s %s\n' "$(date -Is)" "$package" >"$log_file"
+    if [[ $dry_run == 1 ]]; then echo "$package"; else printf '%-14s ' "$package"; fi
+    if package_gates "$package" >>"$log_file" 2>&1; then
+        echo PASS
+    else
+        echo "FAIL ($log_file)"
+        failures=$((failures + 1))
+    fi
+done
+
+((failures == 0)) || { echo "$failures package(s) failed" >&2; exit 1; }
+echo "all requested packages passed"
