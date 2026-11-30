@@ -1,16 +1,12 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[undocumented-public-function, undocumented-public-class]
-import json
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock, builtin-lambda-argument-shadowing, unnecessary-lambda]
 import socket
-from pathlib import Path
 
 import pytest
-from os_autoinst.backend import base as base_module
 from os_autoinst.backend import qemu as qemu_module
 from os_autoinst.backend.base import Backend
-from os_autoinst.backend.errors import LegacyConsoleError
 from os_autoinst.backend.qemu import (
     QemuBackend,
     assert_port_availability,
@@ -36,8 +32,8 @@ class FakeQmp:
     def __init__(self):
         self.calls = []
 
-    def qmp_cmd(self, command: str, arguments=None, *, fatal=False):
-        self.calls.append((command, arguments, fatal))
+    def qmp_cmd(self, command: str, arguments=None, *, fatal=False, send_fd=None):
+        self.calls.append((command, arguments, fatal, send_fd))
         if "fail" in command:
             msg = "simulated qmp error"
             raise RuntimeError(msg)
@@ -255,8 +251,8 @@ def test_qemu_backend_children_and_version(monkeypatch):
     assert backend.qemu_version == "8.2.0"
 
     monkeypatch.setattr(qemu_module.osutils, "run", lambda *args: (1, ""))
-    assert backend.determine_qemu_version("qemu-system-x86_64") == ""
-    assert backend.qemu_version == ""
+    assert not backend.determine_qemu_version("qemu-system-x86_64")
+    assert not backend.qemu_version
 
 
 def test_start_qemu_minimal_execution(tmp_path, monkeypatch):
@@ -279,8 +275,8 @@ def test_start_qemu_minimal_execution(tmp_path, monkeypatch):
 
     assert backend.qemupipe == 42
     assert backend.qmpsocket is fake_qmp
-    assert ("qmp_capabilities", None, False) in fake_qmp.calls
-    assert ("cont", None, False) in fake_qmp.calls
+    assert ("qmp_capabilities", None, False, None) in fake_qmp.calls
+    assert ("cont", None, False, None) in fake_qmp.calls
     assert (tmp_path / "vars.json").exists()
     assert (tmp_path / "raid").is_dir()
     assert backend.select_read.get_name(42) == "qemu::start_qemu::qemu_pipe"
@@ -412,7 +408,7 @@ def test_start_qemu_comprehensive_builder_wiring(tmp_path, monkeypatch):
     assert "-nographic" in cmd_str
     assert "-vga none" in cmd_str
     assert "-enable-kvm" in cmd_str
-    assert ("cont", None, False) not in fake_qmp.calls
+    assert ("cont", None, False, None) not in fake_qmp.calls
 
 
 def test_start_qemu_vde_and_ofw_and_s390x(tmp_path, monkeypatch):
