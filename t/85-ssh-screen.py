@@ -173,6 +173,20 @@ def test_serial_screen_read_until_and_peak():
     assert not dummy.peak(buffer_size=10)
 
 
+def test_read_until_honours_buffer_size():
+    channel = MockChannel()
+    screen = SerialScreen(channel)
+    channel.read_queue.extend(["x" * 4] * 5)
+    result = screen.read_until("never", 0.05, buffer_size=8, no_regex=True)
+    assert result == {"matched": 0, "string": "x" * 8}
+
+    channel.read_queue.append("tail")
+    screen.carry_buffer = ""
+    result = screen.read_until("tail", 0.5, buffer_size=0, no_regex=True)
+    assert result["matched"] == 1
+    assert result["string"] == "tail"
+
+
 def test_ssh_screen_init(tmp_path):
     assert issubclass(SshScreenError, BackendError)
     assert issubclass(Backend, object)

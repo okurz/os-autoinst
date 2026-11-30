@@ -153,17 +153,18 @@ class SerialScreen:
             return m.group(0), rbuf[: m.start()], rbuf[m.end() :]
         return None
 
-    def read_until(
+    def read_until(  # ruff: ignore[too-many-arguments]
         self,
         pattern: str | list[str],
         timeout: float,
         *,
+        buffer_size: int = SOCKET_READ_BUFFER_SIZE,
         record_output: bool = False,
         exclude_match: bool = False,
         no_regex: bool = False,
     ) -> dict[str, object] | str:
         """Monitor the serial console for a character sequence matching pattern."""
-        buflen = SOCKET_READ_BUFFER_SIZE
+        buflen = buffer_size or SOCKET_READ_BUFFER_SIZE
         overflow: str | None = "" if record_output else None
         sttime = self.thetime()
         rbuf = self.carry_buffer
