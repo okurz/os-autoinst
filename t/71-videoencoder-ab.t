@@ -17,11 +17,25 @@ my $width = 64;
 my $height = 48;
 my $frames = 30;
 my $frame_size = $width * $height;
-my $rust = path($ENV{OS_AUTOINST_RUST_VIDEOENCODER} // 'rust/target/debug/videoencoder')->to_abs;
-$rust = path($ENV{CARGO_TARGET_DIR} . '/debug/videoencoder') unless -x $rust;
-BAIL_OUT 'rust videoencoder not built, run cargo build' unless -x $rust;
+
+sub uses_library ($binary, $library) {
+    return $binary && -x $binary && qx{ldd $binary 2>/dev/null} =~ /$library/;
+}
+
 my $candidate = path($ENV{OS_AUTOINST_LEGACY_VIDEOENCODER} // 'videoencoder')->to_abs;
-my $legacy = -x $candidate && qx{ldd $candidate 2>/dev/null} =~ /libtheora/ ? $candidate : undef;
+my $legacy = uses_library($candidate, 'libtheora') ? $candidate : undef;
+my @rust_candidates = (
+    ($ENV{OS_AUTOINST_RUST_VIDEOENCODER} ? path($ENV{OS_AUTOINST_RUST_VIDEOENCODER}) : ()),
+    ($ENV{OS_AUTOINST_BUILD_DIRECTORY} ? path($ENV{OS_AUTOINST_BUILD_DIRECTORY}, 'rust/release/videoencoder') : ()),
+    ($ENV{CARGO_TARGET_DIR}
+        ? (path($ENV{CARGO_TARGET_DIR}, 'debug/videoencoder'), path($ENV{CARGO_TARGET_DIR}, 'release/videoencoder'))
+        : ()),
+    path('rust/target/debug/videoencoder'),
+    path('rust/target/release/videoencoder'),
+    path('videoencoder'),
+);
+my ($rust) = grep { -x && !uses_library($_, 'libtheora') } map { $_->to_abs } @rust_candidates;
+BAIL_OUT 'rust videoencoder not built, run make' unless $rust;
 my ($rust_latency, $legacy_latency) = (0, 0);
 diag $legacy ? "comparing against legacy $legacy" : 'no legacy binary present, comparing against recorded legacy numbers';
 

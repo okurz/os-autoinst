@@ -13,11 +13,24 @@ use Time::HiRes qw(time);
 
 chdir "$Bin/..";
 
-my $rust = path($ENV{OS_AUTOINST_RUST_SND2PNG} // 'rust/target/debug/snd2png')->to_abs;
-$rust = path($ENV{CARGO_TARGET_DIR} . '/debug/snd2png') unless -x $rust;
-BAIL_OUT 'rust snd2png not built, run cargo build' unless -x $rust;
+sub uses_library ($binary, $library) {
+    return $binary && -x $binary && qx{ldd $binary 2>/dev/null} =~ /$library/;
+}
+
 my $candidate = path($ENV{OS_AUTOINST_LEGACY_SND2PNG} // 'snd2png/snd2png')->to_abs;
-my $legacy = -x $candidate && qx{ldd $candidate 2>/dev/null} =~ /libsndfile/ ? $candidate : undef;
+my $legacy = uses_library($candidate, 'libsndfile') ? $candidate : undef;
+my @rust_candidates = (
+    ($ENV{OS_AUTOINST_RUST_SND2PNG} ? path($ENV{OS_AUTOINST_RUST_SND2PNG}) : ()),
+    ($ENV{OS_AUTOINST_BUILD_DIRECTORY} ? path($ENV{OS_AUTOINST_BUILD_DIRECTORY}, 'rust/release/snd2png') : ()),
+    ($ENV{CARGO_TARGET_DIR}
+        ? (path($ENV{CARGO_TARGET_DIR}, 'debug/snd2png'), path($ENV{CARGO_TARGET_DIR}, 'release/snd2png'))
+        : ()),
+    path('rust/target/debug/snd2png'),
+    path('rust/target/release/snd2png'),
+    path('snd2png/snd2png'),
+);
+my ($rust) = grep { -x && !uses_library($_, 'libsndfile') } map { $_->to_abs } @rust_candidates;
+BAIL_OUT 'rust snd2png not built, run make' unless $rust;
 my ($rust_latency, $legacy_latency) = (0, 0);
 diag $legacy ? "comparing against legacy $legacy" : 'no legacy binary present, comparing against the golden file';
 
