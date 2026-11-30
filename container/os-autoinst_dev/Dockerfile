@@ -27,6 +27,7 @@ RUN zypper in -y -C \
        ShellCheck \
        aspell-en \
        aspell-spell \
+       cargo \
        cmake \
        cpio \
        dejavu-fonts \
