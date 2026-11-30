@@ -22,6 +22,7 @@ from os_autoinst.backend.svirt import (
     SvirtBackend,
 )
 from os_autoinst.console.registry import ConsoleRegistry
+from os_autoinst.console.ssh_virtsh import SshVirtsh
 
 
 class FakeParamikoChannel:
@@ -726,6 +727,23 @@ def test_svirt_backend_scp_get_reports_failure(tmp_path):
     backend.new_ssh_connection = lambda **_kwargs: session
     with pytest.raises(BackendError, match="SCP failed"):
         backend.scp_get("/var/lib/libvirt/images/asset.qcow2", str(tmp_path / "asset.qcow2"))
+
+
+def test_console_variables_shared_with_backend():
+    variables = make_vars()
+    backend = SvirtBackend(variables)
+    assert backend.variables is variables
+    backend.start_serial_grab = lambda *_args: True
+    console = SshVirtsh("svirt", {"hostname": "test-host"}, backend=backend, variables=variables)
+
+    console.attach_to_running({"name": "guest"})
+
+    assert variables["SVIRT_KEEP_VM_RUNNING"] == 1
+    assert backend._is_keep_vm_running() is True
+    commands = []
+    backend.run_ssh_cmd = lambda cmd, **_kwargs: commands.append(cmd) or 0
+    backend.do_stop_vm()
+    assert not commands
 
 
 def test_svirt_backend_vmname_from_console():

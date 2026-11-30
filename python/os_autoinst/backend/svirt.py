@@ -44,7 +44,7 @@ class SvirtBackend(Backend):
         registry: ConsoleRegistry | None = None,
     ) -> None:
         """Initialize the svirt backend with variables and console registry."""
-        vars_dict = dict(variables or {})
+        vars_dict = variables if variables is not None else {}
         if "WORKER_HOSTNAME" not in vars_dict:
             msg = "Need variable WORKER_HOSTNAME"
             raise BackendError(msg)
