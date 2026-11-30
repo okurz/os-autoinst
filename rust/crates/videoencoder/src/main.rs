@@ -111,6 +111,10 @@ impl FfmpegSink {
                 "libtheora",
                 "-q:v",
                 "6",
+                "-g",
+                "1",
+                "-keyint_min",
+                "1",
                 "-y",
                 output_path,
             ])
@@ -239,12 +243,15 @@ pub fn process_protocol(
     }
 
     if let Some(ref mut s) = sink {
-        if repeat >= 0 {
-            let prev = pending_frame.as_ref().unwrap();
-            for _ in 0..=repeat {
+        if let Some(prev) = pending_frame.as_ref() {
+            let duplicates = if repeat > 0 { repeat as usize } else { 0 };
+            for _ in 0..=duplicates {
                 if s.write_frame(prev).is_err() {
                     return Err(1);
                 }
+            }
+            if s.write_frame(prev).is_err() {
+                return Err(1);
             }
         }
         if s.finish().is_err() {
@@ -412,10 +419,11 @@ mod tests {
         let res = process_protocol(&mut reader, &cfg, Some(&mut sink));
         assert_eq!(res, Ok(()));
         assert!(sink.finished);
-        assert_eq!(sink.frames.len(), 3);
+        assert_eq!(sink.frames.len(), 4);
         assert_eq!(sink.frames[0], ppm1);
         assert_eq!(sink.frames[1], ppm1);
         assert_eq!(sink.frames[2], ppm2);
+        assert_eq!(sink.frames[3], ppm2);
     }
 
     #[test]
@@ -436,7 +444,7 @@ mod tests {
         let mut reader = Cursor::new(input);
         let res = process_protocol(&mut reader, &cfg, Some(&mut sink));
         assert_eq!(res, Ok(()));
-        assert_eq!(sink.frames.len(), 1);
+        assert_eq!(sink.frames.len(), 2);
     }
 
     #[test]
@@ -699,7 +707,7 @@ mod tests {
             .expect("failed to run ffprobe");
         assert!(probe.status.success());
         let frames_str = String::from_utf8_lossy(&probe.stdout);
-        assert_eq!(frames_str.trim(), "30");
+        assert_eq!(frames_str.trim(), "31");
 
         let mut reader_err = Cursor::new(b"E notanumber\n");
         let code_err = run_with_args(
