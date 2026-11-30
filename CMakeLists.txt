@@ -94,6 +94,14 @@ set(MISC_FILES
     dmidata/hp_elitebook_820g1/smbios_type_3.bin
     dmidata/dump
 )
+set(PYTHON_FILES
+    python/os_autoinst/__init__.py
+    python/os_autoinst/ipc.py
+    python/os_autoinst/log.py
+    python/os_autoinst/osutils.py
+    python/os_autoinst/state.py
+    python/os_autoinst/vars.py
+)
 set(PYTHON_BINDINGS
     lockapi
     mmapi
@@ -232,6 +240,10 @@ foreach (PYTHON_BINDING IN LISTS PYTHON_BINDINGS)
     )
 endforeach ()
 foreach (FILE ${PERL_FILES} ${MISC_FILES})
+    get_filename_component(SUB_DIR ${FILE} DIRECTORY)
+    install(FILES "${FILE}" DESTINATION "${OS_AUTOINST_DATA_DIR}/${SUB_DIR}")
+endforeach ()
+foreach (FILE ${PYTHON_FILES})
     get_filename_component(SUB_DIR ${FILE} DIRECTORY)
     install(FILES "${FILE}" DESTINATION "${OS_AUTOINST_DATA_DIR}/${SUB_DIR}")
 endforeach ()

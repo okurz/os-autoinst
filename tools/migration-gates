@@ -179,7 +179,8 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/12-bmwqemu.t t/15-logging.t t/16-send_with_fd.t t/13-osutils.t" || return 1
-            python_coverage t
+            python_coverage t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
+                t/67-python-state.py t/68-python-osutils.py t/test_os_autoinst_skeleton.py
             ;;
         s1)
             style_gates || return 1
