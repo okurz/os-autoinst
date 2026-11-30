@@ -226,6 +226,7 @@ sub get_component_impl ($component) {
 try {
     diag(_get_version_string());
     resolve_component_registry(@ARGV);
+    $ENV{OS_AUTOINST_PYTHON_BACKEND} = 1 if get_component_impl('backend') eq 'python';
     $log::direct_output = $options{debug};    # enable debug default when started from a tty
     $bmwqemu::topdir = $installprefix;
     $runner = OpenQA::Isotovideo::Runner->new;

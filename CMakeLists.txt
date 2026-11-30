@@ -96,9 +96,26 @@ set(MISC_FILES
 )
 set(PYTHON_FILES
     python/os_autoinst/__init__.py
+    python/os_autoinst/backend/__init__.py
+    python/os_autoinst/backend/base.py
+    python/os_autoinst/backend/errors.py
+    python/os_autoinst/console/__init__.py
+    python/os_autoinst/console/base.py
+    python/os_autoinst/console/registry.py
     python/os_autoinst/ipc.py
     python/os_autoinst/log.py
     python/os_autoinst/osutils.py
+    python/os_autoinst/qemu/__init__.py
+    python/os_autoinst/qemu/blockdev.py
+    python/os_autoinst/qemu/builder.py
+    python/os_autoinst/qemu/controller.py
+    python/os_autoinst/qemu/drive.py
+    python/os_autoinst/qemu/mutparams.py
+    python/os_autoinst/qemu/network.py
+    python/os_autoinst/qemu/pflash.py
+    python/os_autoinst/qemu/proc.py
+    python/os_autoinst/qemu/qmp.py
+    python/os_autoinst/qemu/snapshot.py
     python/os_autoinst/state.py
     python/os_autoinst/vars.py
 )

@@ -11,7 +11,13 @@ use log qw(diag);
 
 sub new ($class, @args) {
     $bmwqemu::vars{BACKEND} ||= 'qemu';
-    $bmwqemu::backend = backend::driver->new($bmwqemu::vars{BACKEND});
+    if ($ENV{OS_AUTOINST_PYTHON_BACKEND}) {
+        require backend::python_driver;
+        $bmwqemu::backend = backend::python_driver->new($bmwqemu::vars{BACKEND});
+    }
+    else {
+        $bmwqemu::backend = backend::driver->new($bmwqemu::vars{BACKEND});
+    }
 
     path('os-autoinst.pid')->spew("$$");
     # might throw an exception
