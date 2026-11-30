@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +23,17 @@ ERR_ISOTOVIDEO_NOT_INIT = (
 )
 ERR_NO_TESTS_LOADED = "ERROR: no tests loaded"
 ERR_ALWAYS_ROLLBACK = "always_rollback requested but snapshots are not supported by the backend\n"
+IMPL_ENV = "OS_AUTOINST_IMPL_AUTOTEST"
+IMPL_DEFAULT = "legacy"
+
+
+def implementation(env: dict[str, str] | None = None, variables: dict[str, object] | None = None) -> str:
+    """Return the autotest implementation, legacy unless explicitly switched to python."""
+    source_env = os.environ if env is None else env
+    source_vars = autoinst_vars.to_dict() if variables is None else variables
+    value = source_env.get(IMPL_ENV) or source_vars.get(IMPL_ENV) or IMPL_DEFAULT
+    return str(value)
+
 
 current_test: BaseTest | None = None
 distri: Distribution | None = None

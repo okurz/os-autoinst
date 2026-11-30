@@ -202,6 +202,15 @@ def test_snapshots_and_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
     assert autotest.activated_consoles == []
 
 
+def test_implementation_seam(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(autotest.IMPL_ENV, raising=False)
+    assert autotest.implementation({}, {}) == "legacy"
+    assert autotest.implementation({autotest.IMPL_ENV: "python"}, {"OS_AUTOINST_IMPL_AUTOTEST": "legacy"}) == "python"
+    assert autotest.implementation({}, {"OS_AUTOINST_IMPL_AUTOTEST": "python"}) == "python"
+    monkeypatch.setenv(autotest.IMPL_ENV, "python")
+    assert autotest.implementation() == "python"
+
+
 def test_runalltests_and_run_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="ERROR: no tests loaded"):
         autotest.runalltests()
