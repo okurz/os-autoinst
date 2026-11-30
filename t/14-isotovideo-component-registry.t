@@ -54,4 +54,36 @@ subtest 'valid component implementation resolution' => sub {
     is $vars->{OS_AUTOINST_IMPL_ISOTOVIDEO}, 'legacy', 'isotovideo defaults to legacy in vars.json';
 };
 
+subtest 'leaf tool implementations resolve and default to legacy' => sub {
+    my $workdir = tempdir(CLEANUP => 1);
+    my $out = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" CASEDIR="$data_dir" BACKEND=null _EXIT_AFTER_SCHEDULE=1 2>&1};
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_VIDEOENCODER=legacy/, 'videoencoder defaults to legacy';
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_SND2PNG=legacy/, 'snd2png defaults to legacy';
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_DEBUGVIEWER=legacy/, 'debugviewer defaults to legacy';
+};
+
+subtest 'component implementation passed as job variable' => sub {
+    my $workdir = tempdir(CLEANUP => 1);
+    my $out = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" OS_AUTOINST_IMPL_SND2PNG=rust CASEDIR="$data_dir" BACKEND=null _EXIT_AFTER_SCHEDULE=1 2>&1};
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_SND2PNG=rust/, 'job variable resolves to rust';
+};
+
+subtest 'leaf tool implementations reject foreign values' => sub {
+    my $workdir = tempdir(CLEANUP => 1);
+    local $ENV{OS_AUTOINST_IMPL_DEBUGVIEWER} = 'rust';
+    my $out = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" 2>&1};
+    isnt $?, 0, 'debugviewer rejects the rust implementation';
+    like $out, qr/Invalid implementation for OS_AUTOINST_IMPL_DEBUGVIEWER: 'rust'.*legacy, python/, 'error names the allowed values';
+
+    local $ENV{OS_AUTOINST_IMPL_DEBUGVIEWER} = 'python';
+    my $accepted = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" CASEDIR="$data_dir" BACKEND=null _EXIT_AFTER_SCHEDULE=1 2>&1};
+    like $accepted, qr/OS_AUTOINST_IMPL_DEBUGVIEWER=python/, 'debugviewer accepts python';
+    like $accepted, qr/OS_AUTOINST_IMPL_SND2PNG=legacy/, 'snd2png keeps its legacy default';
+
+    local $ENV{OS_AUTOINST_IMPL_SND2PNG} = 'python';
+    my $rejected = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" 2>&1};
+    isnt $?, 0, 'snd2png rejects the python implementation';
+    like $rejected, qr/Invalid implementation for OS_AUTOINST_IMPL_SND2PNG: 'python'.*legacy, rust/, 'error names the allowed values';
+};
+
 done_testing;
