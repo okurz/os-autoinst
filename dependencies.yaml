@@ -74,7 +74,6 @@ build_base_requires:
   pkgconfig(fftw3):
   pkgconfig(libpng):
   pkgconfig(sndfile):
-  pkgconfig(theoraenc):
   '%opencv_require':
 
 build_requires:

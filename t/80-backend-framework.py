@@ -8,7 +8,7 @@ import signal
 import socket
 
 import pytest
-from backend_helpers import make_backend
+from backend_helpers import FakeConsole, make_backend
 from os_autoinst import ipc
 from os_autoinst.backend import base as backend_base
 from os_autoinst.backend.base import Backend, NamedSelect
@@ -18,6 +18,7 @@ from os_autoinst.backend.errors import (
     BackendNotImplementedError,
     UnknownCommandError,
 )
+from os_autoinst.console.registry import register_console
 
 
 def test_dispatch_and_errors(monkeypatch):
@@ -38,6 +39,14 @@ def test_dispatch_and_errors(monkeypatch):
     backend.freeze_vm()
     backend.cont_vm()
     backend.retry_assert_screen({})
+
+
+def test_backend_variables_reach_the_default_console_registry(monkeypatch):
+    monkeypatch.setenv("OS_AUTOINST_IMPL_CONSOLE_VIRT", "python")
+    register_console("consoles::variables", FakeConsole)
+    backend = Backend({"VIRSH_VMM_FAMILY": "hyperv"})
+    backend.console_registry.add_console("virt", {}, "consoles::variables")
+    assert backend.console_registry.console("virt").console_hotkey == "alt-f"
 
 
 def test_run_dispatches_over_socketpair(monkeypatch):
