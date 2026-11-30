@@ -47,6 +47,11 @@ except (OSError, ConnectionError):
 PYTHON
 }
 
+sub python_quitting_code () {
+    return 'import os, time; from os_autoinst import ipc; '
+      . 'ipc.send_json(int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"]), {"QUIT": 1}); time.sleep(30)';
+}
+
 subtest 'the implementation comes from the frozen registry variable' => sub {
     is OpenQA::Isotovideo::Backend::backend_implementation({}, {}), 'legacy', 'defaults to legacy';
     is OpenQA::Isotovideo::Backend::backend_implementation({OS_AUTOINST_IMPL_BACKEND => 'python'}, {}), 'python',
@@ -68,6 +73,7 @@ subtest 'the old variable name still selects python and warns' => sub {
 subtest 'the spawn code loads the python framework from vars.json' => sub {
     like backend::python_driver::_python_code(), qr/vars\.load_vars\("vars\.json"\).+Backend\(vars\.to_dict\(\)\)\.run/, 'spawn code';
     like python_stub_code(), qr/ipc\.read_json/, 'the stub answers over the framework pipes';
+    like python_quitting_code(), qr/"QUIT": 1/, 'the quitting stub sends the close message';
 };
 
 subtest 'collected orphans are reported with their exit status' => sub {
@@ -134,7 +140,7 @@ subtest 'the driver keeps the pipe contract and stops the framework' => sub {
 
     combined_from { $driver->mouse_hide(3) };
     my $started = eval { $driver->start_vm };
-    ok $started, 'start_vm answers' or diag "start_vm died: $@";
+    ok $started, 'start_vm answers';
     like path('backend.run')->slurp, qr/"backend"\s*:\s*"null"/, 'backend.run names the backend';
 
     combined_from { $driver->stop };
@@ -147,17 +153,13 @@ subtest 'a framework that already exited is reported instead of blocking' => sub
     my $quiet = Test::MockModule->new('backend::python_driver');
     $quiet->redefine(diag => sub { });
     my $mock = Test::MockModule->new('backend::python_driver');
-    $mock->redefine(
-        _python_code => sub {
-            'import os, time; from os_autoinst import ipc; '
-              . 'ipc.send_json(int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"]), {"QUIT": 1}); time.sleep(30)';
-        });
+    $mock->redefine(_python_code => \&python_quitting_code);
     my $driver;
     combined_from { $driver = backend::python_driver->new('null') };
     sleep .5;
     my $answer;
     combined_from { $answer = eval { $driver->_send_json({cmd => 'mouse_hide'}) } };
-    is $answer, undef, 'a framework that quits is reported instead of blocking' or diag "died: $@";
+    is $answer, undef, 'a framework that quits is reported instead of blocking';
     ok !$driver->process->is_running, 'the framework is gone';
 };
 
