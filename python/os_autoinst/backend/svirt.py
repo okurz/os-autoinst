@@ -32,6 +32,7 @@ SERIAL_USER_TERMINAL_DEFAULT_PORT = 2
 SERIAL_USER_TERMINAL_DEFAULT_DEVICE = "console"
 SERIAL_TERMINAL_LOG_PATH = "serial_terminal.txt"
 MAX_FREERDP_ATTEMPTS = 5
+FREERDP_START_WAIT_S = 10
 
 
 class SvirtBackend(Backend):
@@ -257,7 +258,7 @@ class SvirtBackend(Backend):
             creds = self.get_ssh_credentials("hyperv")
             self.run_ssh_cmd(f"mv -v xfreerdp_{vm}_stop xfreerdp_{vm}_stop.bkp", **creds)
             for _ in range(MAX_FREERDP_ATTEMPTS):
-                time.sleep(0.01)
+                time.sleep(FREERDP_START_WAIT_S)
                 pgrep_cmd = f"pgrep --full --list-full xfreerdp.*$(cat xfreerdp_{vm}_stop.bkp)"
                 if not self.run_ssh_cmd(pgrep_cmd, **creds):
                     break

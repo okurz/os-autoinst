@@ -554,7 +554,8 @@ def test_svirt_backend_is_shutdown_and_can_handle():
 
 
 def test_svirt_backend_snapshots(monkeypatch):
-    monkeypatch.setattr(svirt_module, "time", types.SimpleNamespace(sleep=lambda _seconds: None))
+    sleeps = []
+    monkeypatch.setattr(svirt_module, "time", types.SimpleNamespace(sleep=sleeps.append))
     backend = SvirtBackend(make_vars())
     cmds = []
     backend.run_ssh_cmd = lambda cmd, **_kwargs: cmds.append(cmd) or 0
@@ -590,12 +591,16 @@ def test_svirt_backend_snapshots(monkeypatch):
     b_hyp.save_snapshot({"name": "snapH"})
     assert any("Checkpoint-VM" in cmd for cmd in cmds)
 
+    sleeps.clear()
     assert not b_hyp.load_snapshot({"name": "snapH"})
     assert pgrep_calls[0] == 2
+    assert sleeps == [svirt_module.FREERDP_START_WAIT_S] * 2
 
     b_hyp.run_ssh_cmd = lambda _cmd, **_kwargs: 1
+    sleeps.clear()
     with pytest.raises(BackendError, match="xfreerdp did not start"):
         b_hyp.load_snapshot({"name": "snapH"})
+    assert sleeps == [svirt_module.FREERDP_START_WAIT_S] * svirt_module.MAX_FREERDP_ATTEMPTS
 
 
 def test_svirt_backend_serial_console_and_logs(tmp_path):

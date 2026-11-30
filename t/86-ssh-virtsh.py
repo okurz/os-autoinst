@@ -50,6 +50,7 @@ class FakeBackend:
         self.serial_grab_started = []
         self.serial_grab_stopped = []
         self.stopped_svirt = 0
+        self.ssh_closed = 0
         self.run_ssh_cmd_result = (0, "output_stdout", "output_stderr")
         self.ssh = FakeSsh()
         self.channel = FakeChannel()
@@ -70,6 +71,9 @@ class FakeBackend:
 
     def do_stop_vm_svirt(self):
         self.stopped_svirt += 1
+
+    def close_ssh_connections(self):
+        self.ssh_closed += 1
 
     def open_serial_console_via_ssh(self, domain, **kwargs):
         mock_ssh = MockSshConn()
@@ -510,6 +514,7 @@ def test_ssh_virtsh_retrying_timeouts():
     res = virtsh.run_cmd_retrying_on_timeouts("flaky")
     assert res == (0, "success", "")
     assert attempts[0] == 2
+    assert backend.ssh_closed == 1
 
     # Exhaust retries on timeout
     def always_timeout(cmd, **kwargs):
@@ -518,6 +523,7 @@ def test_ssh_virtsh_retrying_timeouts():
     backend.run_ssh_cmd = always_timeout
     with pytest.raises(RuntimeError, match="LIBSSH2_ERROR_TIMEOUT"):
         virtsh.run_cmd_retrying_on_timeouts("timeout_fail")
+    assert backend.ssh_closed == 3
 
     # Other error does not retry
     attempts_other = [0]
@@ -530,6 +536,7 @@ def test_ssh_virtsh_retrying_timeouts():
     with pytest.raises(ValueError, match="Non-timeout failure"):
         virtsh.run_cmd_retrying_on_timeouts("fail_fast")
     assert attempts_other[0] == 1
+    assert backend.ssh_closed == 3
 
 
 def test_ssh_virtsh_sut():

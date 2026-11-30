@@ -310,6 +310,7 @@ class SshVirtsh(Console):
                     raise
                 attempt += 1
                 log.diag(f"Retrying '{command}' after running into timeout (attempt {attempt} of {attempts})")
+                self._backend_method("close_ssh_connections")()
 
     def get_cmd_output(self, cmd: str, args: dict[str, object] | None = None) -> object:
         """Run command and return its stdout or stdout and stderr."""
