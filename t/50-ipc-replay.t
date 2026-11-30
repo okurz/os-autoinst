@@ -35,16 +35,12 @@ END {
 }
 
 subtest 'reap_children terminates and forgets registered children' => sub {
-    my $pid = fork;
-    die "fork failed: $!" unless defined $pid;
-    if ($pid == 0) {
-        sleep 60;
-        exit 0;
-    }
+    my $pid = open my $fh, '-|', 'sleep', '60' or die "cannot spawn sleeping child: $!";
     push @child_pids, $pid;
     reap_children();
     is_deeply \@child_pids, [], 'registered children are forgotten after reaping';
     is waitpid($pid, 0), -1, 'reaped child no longer exists';
+    close $fh;
 };
 
 subtest 'help option' => sub {
