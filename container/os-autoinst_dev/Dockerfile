@@ -23,7 +23,6 @@ RUN zypper in -y -C \
        'pkgconfig(libpng)' \
        'pkgconfig(opencv4)' \
        'pkgconfig(sndfile)' \
-       'pkgconfig(theoraenc)' \
        ShellCheck \
        aspell-en \
        aspell-spell \
