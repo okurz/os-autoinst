@@ -32,18 +32,45 @@ RUNNER = textwrap.dedent(
     open(my $sock, "+<&=$ENV{OS_AUTOINST_PERL_HOST_FD}") or die "open socket: $!";
     $sock->autoflush(1);
 
-    sub rpc_call ($module, $func, $args) {
-        print $sock JSON::PP->new->encode({cmd => 'call', module => $module, func => $func, args => $args}) . "\n";
+    my %NAMED = map { $_ => 1 } qw(
+      timeout no_wait max_interval wait_screen_change wait_still_screen similarity_level secret
+      lf failok log_name public nocheck quiet output type_command proceed_on_failure check
+      check_typing_cmd buffer_size no_regex record_output record_command capture_name
+      internal_marker marker_pattern hold_duration button clicktime dclick mousehide point_id
+      stilltime interval allow_regex name run_args);
+
+    sub _split_args (@args) {
+        my $count = scalar @args;
+        for my $offset ($count % 2, 0) {
+            next if $offset > $count;
+            next if ($count - $offset) % 2;
+            my $named_ok = 1;
+            for (my $i = $offset; $i < $count; $i += 2) {
+                $named_ok = 0 unless $NAMED{$args[$i]};
+            }
+            next unless $named_ok;
+            my @positional = $offset ? @args[0 .. $offset - 1] : ();
+            my %named = $offset < $count ? @args[$offset .. $count - 1] : ();
+            return (\@positional, \%named);
+        }
+        return (\@args, {});
+    }
+
+    sub _roundtrip ($payload) {
+        print $sock JSON::PP->new->encode($payload) . "\n";
         my $line = <$sock>;
-        return undef unless defined $line;
-        return JSON::PP->new->decode($line)->{ret};
+        die "os-autoinst host disconnected\n" unless defined $line;
+        return JSON::PP->new->decode($line);
+    }
+
+    sub rpc_call ($module, $func, $args) {
+        my ($positional, $named) = _split_args(@$args);
+        return _roundtrip({cmd => 'call', module => $module, func => $func, args => $positional, named => $named});
     }
 
     sub loadtest ($script, @args) {
-        print $sock JSON::PP->new->encode({cmd => 'loadtest', script => $script, args => {@args}}) . "\n";
-        my $line = <$sock>;
-        return undef unless defined $line;
-        return JSON::PP->new->decode($line)->{ret};
+        my ($positional, $named) = _split_args(@args);
+        return _roundtrip({cmd => 'loadtest', script => $script, args => $positional, named => $named});
     }
 
     my $run_args;
@@ -134,24 +161,37 @@ class PerlHost:
         child_sock.close()
         self.sock = host_sock
 
-    def _dispatch_call(self, module: str, func: str, args: list[object]) -> object:  # ruff: ignore[no-self-use]
+    def _dispatch_call(  # ruff: ignore[no-self-use]
+        self,
+        module: str,
+        func: str,
+        args: list[object],
+        named: dict[str, object] | None = None,
+    ) -> object:
         """Call one Python test API function named by the Perl side."""
         import importlib  # ruff: ignore[import-outside-top-level]
 
         target = _DISPATCH_MODULES.get(module)
         if target is None:
-            return None
+            msg = f"Can't locate {module}.pm in @INC"
+            raise RuntimeError(msg)
         mod = importlib.import_module(f"os_autoinst.{target}")
         fn: Callable[..., object] | None = getattr(mod, func, None)
-        if callable(fn):
-            return fn(*args)
-        return None
+        if not callable(fn):
+            msg = f"Undefined subroutine &{module}::{func} called"
+            raise RuntimeError(msg)  # ruff: ignore[type-check-without-type-error]
+        return fn(*args, **(named or {}))
 
-    def _dispatch_loadtest(self, script: str, kwargs: dict[str, object]) -> object:  # ruff: ignore[no-self-use]
+    def _dispatch_loadtest(  # ruff: ignore[no-self-use]
+        self,
+        script: str,
+        args: list[object],
+        named: dict[str, object],
+    ) -> object:
         """Register a test module with the Python scheduler."""
         from os_autoinst import autotest  # ruff: ignore[import-outside-top-level]
 
-        test = autotest.loadtest(script, **kwargs)
+        test = autotest.loadtest(script, *args, **named)
         return test.name if test is not None else None
 
     def _reply(self, payload: dict[str, object]) -> None:
@@ -182,21 +222,42 @@ class PerlHost:
                 if not line.strip():
                     continue
                 message = json.loads(line)
-                if message.get("cmd") == "call":
-                    ret = self._dispatch_call(
-                        str(message["module"]),
-                        str(message["func"]),
-                        list(message.get("args") or []),  # type: ignore[arg-type]
-                    )
-                    self._reply({"ret": ret})
-                elif message.get("cmd") == "loadtest":
-                    ret = self._dispatch_loadtest(
-                        str(message["script"]),
-                        dict(message.get("args") or {}),  # type: ignore[arg-type]
-                    )
-                    self._reply({"ret": ret})
-                else:
-                    return message
+                response = self._handle_message(message)
+                if response is not None:
+                    return response
+
+    def _handle_message(self, message: dict[str, object]) -> dict[str, object] | None:
+        """Answer one RPC message; a command result is returned, a reply is sent."""
+        if message.get("cmd") == "call":
+            self._reply(self._call_reply(message))
+        elif message.get("cmd") == "loadtest":
+            self._reply(self._loadtest_reply(message))
+        else:
+            return message
+        return None
+
+    def _call_reply(self, message: dict[str, object]) -> dict[str, object]:
+        """Dispatch one test API call and build the reply payload."""
+        try:
+            ret = self._dispatch_call(
+                str(message["module"]),
+                str(message["func"]),
+                list(message.get("args") or []),  # type: ignore[arg-type]
+                dict(message.get("named") or {}),  # type: ignore[arg-type]
+            )
+        except Exception as err:  # ruff: ignore[blind-except]
+            return {"ret": None, "error": f"{type(err).__name__}: {err}"}
+        return {"ret": ret}
+
+    def _loadtest_reply(self, message: dict[str, object]) -> dict[str, object]:
+        """Register one test module and build the reply payload."""
+        args = list(message.get("args") or [])  # type: ignore[arg-type]
+        named = dict(message.get("named") or {})  # type: ignore[arg-type]
+        try:
+            ret = self._dispatch_loadtest(str(message["script"]), args, named)
+        except Exception as err:  # ruff: ignore[blind-except]
+            return {"ret": None, "error": f"{type(err).__name__}: {err}"}
+        return {"ret": ret}
 
     def load_main(self, main_path: str | Path) -> dict[str, object]:
         """Load main.pm in the Perl child, running its loadtest calls over RPC."""

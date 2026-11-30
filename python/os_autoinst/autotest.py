@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,18 +22,6 @@ ERR_ISOTOVIDEO_NOT_INIT = (
 )
 ERR_NO_TESTS_LOADED = "ERROR: no tests loaded"
 ERR_ALWAYS_ROLLBACK = "always_rollback requested but snapshots are not supported by the backend\n"
-IMPL_ENV = "OS_AUTOINST_IMPL_AUTOTEST"
-IMPL_DEFAULT = "legacy"
-
-
-def implementation(env: dict[str, str] | None = None, variables: dict[str, object] | None = None) -> str:
-    """Return the autotest implementation, legacy unless explicitly switched to python."""
-    source_env = os.environ if env is None else env
-    source_vars = autoinst_vars.to_dict() if variables is None else variables
-    value = source_env.get(IMPL_ENV) or source_vars.get(IMPL_ENV) or IMPL_DEFAULT
-    return str(value)
-
-
 current_test: BaseTest | None = None
 distri: Distribution | None = None
 tests: dict[str, BaseTest] = {}
@@ -210,15 +197,18 @@ def loadtest(
     scheduled_basenames[mod_name] = abs_path
 
     fullname = f"{category}-{mod_name}"
-    from os_autoinst.basetest import BaseTest  # ruff: ignore[import-outside-top-level]
-
     try:
-        import_target = f"tests.{mod_name}"
-        mod = importlib.import_module(import_target)
-        test_cls = getattr(mod, mod_name, BaseTest)
+        mod = importlib.import_module(f"tests.{mod_name}")
+        test_cls = getattr(mod, mod_name)
         test: BaseTest = test_cls(category=category)
-    except (ImportError, AttributeError):
-        test = BaseTest(category=category)
+    except (ImportError, AttributeError) as err:
+        from os_autoinst import state  # ruff: ignore[import-outside-top-level]
+
+        message = f"unable to load {script}, check the log for the cause (e.g. syntax error)"
+        state.serialize_state("tests", message)
+        msg = f"error on {script}: {err}"
+        log.fctwarn(msg)
+        raise RuntimeError(msg) from err
 
     test.name = mod_name
     test.class_name = mod_name

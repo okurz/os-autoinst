@@ -335,6 +335,7 @@ package_gates() {
             pytest_gates t/85-mmapi.py t/86-lockapi.py t/87-needle.py t/88-basetest.py \
                 t/89-distribution.py t/90-testapi.py t/91-autotest.py t/92-perl-host.py \
                 t/93-lua-host.py t/94-native-import.py || return 1
+            full_stack || return 1
             python_coverage t
             ;;
         s6)

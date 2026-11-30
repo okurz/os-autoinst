@@ -85,13 +85,13 @@ class Distribution:
     ) -> object:
         """Instantiate and register console handler."""
         required = CONSOLE_CLASS_NAMES.get(backend_console, backend_console)
-        mod_name = f"consoles.{required}"
         try:
-            mod = importlib.import_module(mod_name)
-            cls = getattr(mod, required)
-            inst = cls(testapi_console, backend_args)
-        except (ImportError, AttributeError):
-            inst = {"testapi_console": testapi_console, "backend_console": backend_console, "args": backend_args}
+            mod = importlib.import_module(f"consoles.{required}")
+        except ImportError as err:
+            msg = f"Can't locate consoles/{required}.pm in @INC: {err}"
+            raise RuntimeError(msg) from err
+        cls = getattr(mod, required)
+        inst = cls(testapi_console, backend_args)
         self.consoles[testapi_console] = inst
         return inst
 

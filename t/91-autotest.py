@@ -8,7 +8,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import autotest, basetest, distribution, ipc, testapi, vars
+from os_autoinst import autotest, basetest, distribution, ipc, state, testapi, vars
 
 
 @pytest.fixture(autouse=True)
@@ -156,6 +156,13 @@ def test_loadtest_and_write_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     test_file.parent.mkdir(parents=True)
     test_file.write_text("1;", encoding="utf-8")
 
+    def fake_module(name: str) -> Any:
+        module = MagicMock()
+        module.mod = lambda category="unknown": basetest.BaseTest(category)
+        return module
+
+    monkeypatch.setattr(autotest.importlib, "import_module", fake_module)
+
     t1 = autotest.loadtest("tests/cat/mod.pm")
     assert t1 is not None
     assert t1.name == "mod"
@@ -175,6 +182,15 @@ def test_loadtest_and_write_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     autotest.write_test_order()
     assert (tmp_path / "testresults" / "test_order.json").is_file()
+
+    monkeypatch.setattr(
+        autotest.importlib,
+        "import_module",
+        MagicMock(side_effect=ModuleNotFoundError("No module named 'tests.missing'")),
+    )
+    monkeypatch.setattr(state, "serialize_state", MagicMock())
+    with pytest.raises(RuntimeError, match=r"error on tests/cat/missing\.pm: No module named 'tests.missing'"):
+        autotest.loadtest("tests/cat/missing.pm")
 
 
 def test_snapshots_and_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,15 +216,6 @@ def test_snapshots_and_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
     autotest.last_milestone_console = "sut"
     autotest.rollback_activated_consoles()
     assert autotest.activated_consoles == []
-
-
-def test_implementation_seam(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(autotest.IMPL_ENV, raising=False)
-    assert autotest.implementation({}, {}) == "legacy"
-    assert autotest.implementation({autotest.IMPL_ENV: "python"}, {"OS_AUTOINST_IMPL_AUTOTEST": "legacy"}) == "python"
-    assert autotest.implementation({}, {"OS_AUTOINST_IMPL_AUTOTEST": "python"}) == "python"
-    monkeypatch.setenv(autotest.IMPL_ENV, "python")
-    assert autotest.implementation() == "python"
 
 
 def test_runalltests_and_run_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

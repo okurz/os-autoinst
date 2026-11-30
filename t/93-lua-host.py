@@ -3,6 +3,7 @@
 # ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
 
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from os_autoinst import lua_host, testapi
@@ -30,8 +31,11 @@ local distri = get_var("LUA_DISTRI")
 local tries = get_var("LUA_TRIES")
 print("distri=" .. tostring(distri))
 print("tries=" .. tostring(tries + 1))
-if check_var("LUA_DISTRI", "opensuse") ~= true and check_var("LUA_DISTRI", "opensuse") ~= false then
+if check_var("LUA_DISTRI", "opensuse") ~= true then
     os.exit(2)
+end
+if check_var("LUA_DISTRI", "other") ~= false then
+    os.exit(3)
 end
 if distri ~= "opensuse" or tries ~= 3 then
     os.exit(1)
@@ -101,6 +105,21 @@ def test_close_terminates_and_escalates() -> None:
     assert host.process is None
 
     host.close()
+
+
+def test_shim_serialises_table_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    screen = MagicMock(return_value=None)
+    monkeypatch.setattr(testapi, "assert_screen", screen)
+    script = tmp_path / "tables.lua"
+    script.write_text(
+        """
+assert_screen({"first", "second"})
+os.exit(0)
+""",
+        encoding="utf-8",
+    )
+    assert lua_host.LuaHost().run_script(script)["status"] == "ok"
+    assert screen.call_args.args == (["first", "second"],)
 
 
 def test_serve_requires_process() -> None:

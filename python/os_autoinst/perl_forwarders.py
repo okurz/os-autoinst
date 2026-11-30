@@ -7,7 +7,131 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
-FORWARDER_MODULES = ("testapi", "basetest", "distribution", "lockapi", "mmapi")
+TESTAPI_EXPORTS = (
+    "get_realname",
+    "set_realname",
+    "get_username",
+    "set_username",
+    "get_password",
+    "set_password",
+    "get_serialdev",
+    "set_serialdev",
+    "get_var",
+    "get_required_var",
+    "check_var",
+    "set_var",
+    "get_var_array",
+    "check_var_array",
+    "autoinst_url",
+    "stash",
+    "delete_stash",
+    "debug_stash",
+    "send_key",
+    "send_key_until_needlematch",
+    "type_string",
+    "type_password",
+    "enter_cmd",
+    "hold_key",
+    "release_key",
+    "assert_screen",
+    "check_screen",
+    "assert_and_dclick",
+    "save_screenshot",
+    "assert_and_click",
+    "mouse_hide",
+    "mouse_set",
+    "mouse_click",
+    "mouse_dclick",
+    "mouse_tclick",
+    "match_has_tag",
+    "click_lastmatch",
+    "mouse_drag",
+    "assert_script_run",
+    "script_run",
+    "background_script_run",
+    "assert_script_sudo",
+    "script_sudo",
+    "script_output",
+    "validate_script_output",
+    "start_audiocapture",
+    "assert_recorded_sound",
+    "check_recorded_sound",
+    "select_console",
+    "console",
+    "reset_consoles",
+    "current_console",
+    "upload_asset",
+    "data_url",
+    "check_shutdown",
+    "assert_shutdown",
+    "parse_junit_log",
+    "parse_extra_log",
+    "upload_logs",
+    "wait_screen_change",
+    "assert_screen_change",
+    "wait_still_screen",
+    "assert_still_screen",
+    "wait_serial",
+    "record_soft_failure",
+    "record_info",
+    "force_soft_failure",
+    "become_root",
+    "become_user",
+    "x11_start_program",
+    "ensure_installed",
+    "eject_cd",
+    "disconnect_usb",
+    "power",
+    "switch_network",
+    "save_memory_dump",
+    "freeze_vm",
+    "resume_vm",
+    "save_storage",
+    "diag",
+    "hashed_string",
+    "save_tmp_file",
+    "get_test_data",
+)
+
+LOCKAPI_EXPORTS = (
+    "mutex_create",
+    "mutex_lock",
+    "mutex_unlock",
+    "mutex_try_lock",
+    "mutex_wait",
+    "barrier_create",
+    "barrier_wait",
+    "barrier_try_wait",
+    "barrier_destroy",
+)
+
+MMAPI_EXPORTS = (
+    "get_children_by_state",
+    "get_children",
+    "get_parents",
+    "get_job_info",
+    "get_job_autoinst_url",
+    "get_job_autoinst_vars",
+    "wait_for_children",
+    "wait_for_children_to_start",
+    "api_call",
+    "api_call_2",
+    "handle_api_error",
+    "get_current_job_id",
+)
+
+FORWARDER_MODULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "testapi": (tuple(TESTAPI_EXPORTS), ("is_serial_terminal",)),
+    "lockapi": (tuple(LOCKAPI_EXPORTS), ()),
+    "mmapi": (tuple(MMAPI_EXPORTS), ()),
+    "basetest": ((), ()),
+    "distribution": ((), ()),
+}
+
+TESTAPI_VARIABLES = (
+    "\nour $realname;\nour $username;\nour $password;\nour $serialdev;\nour %cmd;\nour $distri;\n"
+    "use constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"
+)
 
 TEMPLATE = textwrap.dedent(
     """
@@ -19,27 +143,36 @@ TEMPLATE = textwrap.dedent(
     use feature 'signatures';
     use strict;
     use warnings;
+    {variables}
+    our @EXPORT = qw({exports});
+    our @EXPORT_OK = qw({export_ok});
 
     sub import ($class) {{
         strict->import;
         warnings->import;
-    }}
+    {refresh}}}
 
     sub _rpc ($func, @args) {{
-        return main::rpc_call('{module}', $func, \\@args);
+        my $response = main::rpc_call('{module}', $func, \\@args);
+        die $response->{{error}} if ref $response eq 'HASH' && $response->{{error}};
+        return ref $response eq 'HASH' ? $response->{{ret}} : $response;
     }}
-
-    our $AUTOLOAD;
-    sub AUTOLOAD (@args) {{
-        my $func = $AUTOLOAD;
-        $func =~ s/.*:://;
-        return if $func eq 'DESTROY';
-        return _rpc($func, @args);
-    }}
-
+    {subs}
     1;
     """
 ).lstrip()
+
+TESTAPI_REFRESH = """        $realname = _rpc('get_realname');
+        $username = _rpc('get_username');
+        $password = _rpc('get_password');
+        $serialdev = _rpc('get_serialdev');
+    """
+
+
+def _subs(exports: tuple[str, ...], export_ok: tuple[str, ...]) -> str:
+    """Render one forwarding subroutine per exported name."""
+    names = list(exports) + list(export_ok)
+    return "\n".join(f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n" for name in names)
 
 
 def render(module: str) -> str:
@@ -47,7 +180,15 @@ def render(module: str) -> str:
     if module not in FORWARDER_MODULES:
         message = f"no forwarder for module {module}"
         raise ValueError(message)
-    return TEMPLATE.format(module=module)
+    exports, export_ok = FORWARDER_MODULES[module]
+    return TEMPLATE.format(
+        module=module,
+        variables=TESTAPI_VARIABLES if module == "testapi" else "",
+        exports=" ".join(exports),
+        export_ok=" ".join(export_ok),
+        refresh=TESTAPI_REFRESH if module == "testapi" else "",
+        subs=_subs(exports, export_ok),
+    )
 
 
 def write_all(directory: str | Path) -> list[Path]:

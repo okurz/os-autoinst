@@ -23,11 +23,11 @@ def test_distribution_consoles() -> None:
     d.activate_console("sut")
     d.console_selected("sut")
 
-    c1 = d.add_console("root-console", "tty-console")
-    assert d.get_console("root-console") is c1
+    with pytest.raises(RuntimeError, match=r"Can't locate consoles/ttyConsole\.pm"):
+        d.add_console("root-console", "tty-console")
 
-    c2 = d.add_console("custom-console", "nonexistent-class")
-    assert d.get_console("custom-console") is not None
+    with pytest.raises(RuntimeError, match=r"Can't locate consoles/nonexistent-class\.pm"):
+        d.add_console("custom-console", "nonexistent-class")
     assert d.get_console("unknown") is None
 
 

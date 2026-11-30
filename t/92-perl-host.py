@@ -19,10 +19,13 @@ SAMPLE_PM = textwrap.dedent(
     sub run ($self, $run_args) {
         main::loadtest('tests/other.pm', name => 'other#1');
         main::loadtest('tests/another.pm');
-        testapi::assert_screen('bootmenu', 30);
+        testapi::assert_screen(['a', 'b'], timeout => 30);
         testapi::record_info('Info', 'detail');
         testapi::set_var('FROM_PERL', 'perl_value');
+        testapi::set_password('perl_pw');
+        die 'accessor broken' unless testapi::get_password() eq 'perl_pw';
         die 'sample failed' if $run_args && $run_args->{fail};
+        testapi::get_required_var('MISSING_VAR');
         return {result => 'ok'};
     }
     sub post_fail_hook ($self) { main::loadtest('tests/post.pm'); return 1 }
@@ -35,6 +38,9 @@ MAIN_PM = textwrap.dedent(
     use sample;
     use testapi;
     testapi::set_var('MAIN_RAN', 1);
+    die 'password not refreshed' unless $testapi::password eq 'from_python';
+    die 'serialdev not refreshed' unless $testapi::serialdev eq 'ttyS9';
+    die 'constant missing' unless testapi::DEFAULT_MAX_INTERVAL == 250;
     1;
     """
 ).lstrip()
@@ -51,6 +57,22 @@ def test_forwarder_render_and_write(tmp_path: Path) -> None:
         assert f"package {module};" in source
         assert "main::rpc_call" in source
 
+    testapi_source = perl_forwarders.render("testapi")
+    assert "our @EXPORT = qw(get_realname" in testapi_source
+    assert "our @EXPORT_OK = qw(is_serial_terminal);" in testapi_source
+    assert "sub assert_screen (@args)" in testapi_source
+    assert "sub is_serial_terminal (@args)" in testapi_source
+    assert "use constant DEFAULT_MAX_INTERVAL => 250;" in testapi_source
+    assert "use constant DEFAULT_TIMEOUT => 90;" in testapi_source
+    assert "our $password;" in testapi_source
+    assert "our $serialdev;" in testapi_source
+    assert "our %cmd;" in testapi_source
+    assert "our $distri;" in testapi_source
+    assert "$password = _rpc('get_password')" in testapi_source
+    assert "die $response->{error}" in testapi_source
+    assert "sub mutex_create (@args)" in perl_forwarders.render("lockapi")
+    assert "our @EXPORT = qw();" in perl_forwarders.render("basetest")
+
     with pytest.raises(ValueError, match="no forwarder for module unknown"):
         perl_forwarders.render("unknown")
 
@@ -66,10 +88,19 @@ def test_request_before_start() -> None:
         host._reply({"ret": 1})
 
 
-def test_unknown_module_and_function() -> None:
+def test_loadtest_failure_returns_error_reply() -> None:
     host = perl_host.PerlHost()
-    assert host._dispatch_call("no_such_module", "anything", []) is None
-    assert host._dispatch_call("testapi", "no_such_function", []) is None
+    reply = host._loadtest_reply({"cmd": "loadtest", "script": "tests/absent.pm", "args": [], "named": {"name": "x"}})
+    assert reply["ret"] is None
+    assert str(reply["error"]).startswith("RuntimeError: error on tests/absent.pm")
+
+
+def test_unknown_module_and_function_dies_like_perl() -> None:
+    host = perl_host.PerlHost()
+    with pytest.raises(RuntimeError, match=r"Can't locate no_such_module\.pm in @INC"):
+        host._dispatch_call("no_such_module", "anything", [])
+    with pytest.raises(RuntimeError, match=r"Undefined subroutine &testapi::no_such_function"):
+        host._dispatch_call("testapi", "no_such_function", [])
 
 
 def test_main_pm_loadtest_and_run_over_rpc(tmp_path: Path) -> None:
@@ -98,13 +129,19 @@ def test_main_pm_loadtest_and_run_over_rpc(tmp_path: Path) -> None:
             patch.setattr(testapi, "assert_screen", screen)
             patch.setattr(testapi, "record_info", info)
             testapi.set_var("FROM_PERL", None)
+            testapi.set_password("from_python")
+            testapi.set_serialdev("ttyS9")
 
             assert host.load_main(main_pm)["status"] == "ok"
             assert testapi.get_var("MAIN_RAN") == 1
 
-            assert host.run_module("sample")["status"] == "ok"
-            assert screen.call_args.args[:2] == ("bootmenu", 30)
+            result = host.run_module("sample")
+            assert result["status"] == "error"
+            assert "MISSING_VAR" in str(result["message"])
+            assert screen.call_args.args == (["a", "b"],)
+            assert screen.call_args.kwargs == {"timeout": 30}
             assert info.call_args.args == ("Info", "detail")
+            assert testapi.get_password() == "perl_pw"
             assert testapi.get_var("FROM_PERL") == "perl_value"
             assert [script for script, _ in registered] == ["tests/other.pm", "tests/another.pm"]
             assert registered[0][1] == {"name": "other#1"}
