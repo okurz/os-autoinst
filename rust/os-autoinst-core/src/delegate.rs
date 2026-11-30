@@ -99,11 +99,3 @@ pub fn scale(image: &Image, width: c_int, height: c_int) -> Image {
         from_legacy(scaled)
     })
 }
-
-pub fn decode_ast2100(image: &mut Image, data: &[u8]) {
-    let legacy = to_legacy(image);
-    unsafe {
-        crate::legacy::legacy_image_map_raw_data_ast2100(legacy, data.as_ptr(), data.len());
-    }
-    image.bgr = unsafe { from_legacy(legacy) }.bgr;
-}
