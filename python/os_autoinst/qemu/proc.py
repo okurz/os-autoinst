@@ -72,13 +72,14 @@ class Proc(StorageMixin, StateMixin):
                 buffer.extend(chunk)
                 self._condition.notify_all()
 
-    def exec_qemu(self, params: list[str]) -> int:
+    def exec_qemu(self, params: list[str] | None = None) -> int:
         """Spawn QEMU with piped streams and return its stdout descriptor."""
-        log.diag(f"starting: {' '.join(params)}")
+        cmdline = params if params is not None else self.gen_cmdline()
+        log.diag(f"starting: {' '.join(cmdline)}")
         self._qemu_terminated = False
         self._stopping = False
         self.process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
-            params,
+            cmdline,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )

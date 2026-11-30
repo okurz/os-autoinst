@@ -116,6 +116,8 @@ class ConsoleRegistry:
     def disable(self) -> None:
         """Disable every console that supports disabling."""
         for name in list(self._config):
+            if self.implementation(name) != "python":
+                continue
             console = self.console(name)
             disable = getattr(console, "disable", None)
             if callable(disable):
@@ -124,6 +126,8 @@ class ConsoleRegistry:
     def reenable(self) -> None:
         """Reactivate consoles that were active and support disabling."""
         for name in list(self._config):
+            if self.implementation(name) != "python":
+                continue
             console = self.console(name)
             if console.activated and callable(getattr(console, "disable", None)):
                 console.activate()
@@ -131,6 +135,8 @@ class ConsoleRegistry:
     def save_snapshots(self, name: str) -> None:
         """Ask consoles with state to save their snapshot."""
         for console_name in list(self._config):
+            if self.implementation(console_name) != "python":
+                continue
             console = self.console(console_name)
             save = getattr(console, "save_snapshot", None)
             if callable(save):
@@ -139,6 +145,8 @@ class ConsoleRegistry:
     def load_snapshots(self, name: str) -> None:
         """Ask consoles with state to load their snapshot."""
         for console_name in list(self._config):
+            if self.implementation(console_name) != "python":
+                continue
             console = self.console(console_name)
             load = getattr(console, "load_snapshot", None)
             if callable(load):
