@@ -16,6 +16,33 @@ from os_autoinst.console.ssh_virtsh import (
 )
 
 
+class FakeChannel:
+    def __init__(self, write_result=None):
+        self.written = []
+        self.write_result = write_result
+        self.eof_sent = False
+        self.closed = False
+
+    def write(self, data):
+        self.written.append(data)
+        return len(data) if self.write_result is None else self.write_result
+
+    def send_eof(self):
+        self.eof_sent = True
+
+    def close(self):
+        self.closed = True
+
+
+class FakeSsh:
+    def __init__(self):
+        self.die_errors = []
+
+    def die_with_error(self, msg=""):
+        self.die_errors.append(msg)
+        raise SshVirtshError(msg or "ssh command failed")
+
+
 class FakeBackend:
     def __init__(self):
         self.ssh_cmds = []
@@ -24,14 +51,16 @@ class FakeBackend:
         self.serial_grab_stopped = []
         self.stopped_svirt = 0
         self.run_ssh_cmd_result = (0, "output_stdout", "output_stderr")
+        self.ssh = FakeSsh()
+        self.channel = FakeChannel()
 
     def run_ssh_cmd(self, cmd, **kwargs):
         self.ssh_cmds.append((cmd, kwargs))
         return self.run_ssh_cmd_result
 
-    def run_ssh(self, cmd, creds, **kwargs):
-        self.ssh_calls.append((cmd, creds, kwargs))
-        return (None, None)
+    def run_ssh(self, cmd, *, blocking=True, **kwargs):
+        self.ssh_calls.append((cmd, kwargs))
+        return (self.ssh, self.channel)
 
     def start_serial_grab(self, name):
         self.serial_grab_started.append(name)
@@ -261,67 +290,199 @@ def test_ssh_virtsh_xml_helpers():
         SshVirtsh("svirt", {"hostname": "vm-host"}, variables={"QEMURAM": 1024}).domain_xml_string()
 
 
-def test_ssh_virtsh_commands_and_vm_lifecycle():
+def test_ssh_virtsh_run_cmd_and_get_cmd_output():
+    backend = FakeBackend()
+    virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=backend, variables={"QEMURAM": 1024, "QEMUCPUS": 1})
+    credentials = {"hostname": "vm-host", "username": "root", "password": ""}
+
+    assert virtsh.run_cmd('echo "BLAFAFU"') == (0, "output_stdout", "output_stderr")
+    assert backend.ssh_cmds[-1] == ('echo "BLAFAFU"', credentials)
+
+    backend.run_ssh_cmd_result = (0, "BLAFAFU", "")
+    assert virtsh.run_cmd('echo -n "BLAFAFU"', wantarray=True) == (0, "BLAFAFU", "")
+    assert backend.ssh_cmds[-1][1] == {**credentials, "wantarray": True}
+
+    backend.run_ssh_cmd_result = 0
+    assert virtsh.run_cmd('echo "BLAFAFU"', keep_open=False) == 0
+    assert backend.ssh_cmds[-1][1] == {**credentials, "keep_open": False}
+
+    backend.run_ssh_cmd_result = (None, "BLAFAFU", None)
+    assert virtsh.get_cmd_output('echo -n "BLAFAFU"') == "BLAFAFU"
+    assert backend.ssh_cmds[-1][1] == {**credentials, "timeout": None, "wantarray": True}
+
+    backend.run_ssh_cmd_result = (None, "STDOUT", "STDERR")
+    assert virtsh.get_cmd_output("cmd", {"wantarray": True}) == ["STDOUT", "STDERR"]
+    assert virtsh.get_cmd_output("cmd", {"timeout": 5}) == "STDOUT"
+    assert backend.ssh_cmds[-1][1] == {**credentials, "timeout": 5, "wantarray": True}
+
+    vmware = SshVirtsh(
+        "svirt",
+        {"hostname": "vm-host"},
+        backend=backend,
+        variables={
+            "QEMURAM": 1024,
+            "QEMUCPUS": 1,
+            "VIRSH_VMM_FAMILY": "vmware",
+            "VMWARE_HOST": "esx-host",
+            "VMWARE_PASSWORD": "vmware-password",
+        },
+    )
+    assert vmware.get_cmd_output("cmd", {"domain": "sshVMwareServer"}) == "STDOUT"
+    assert backend.ssh_cmds[-1][1]["hostname"] == "esx-host"
+    assert backend.ssh_cmds[-1][1]["password"] == "vmware-password"
+
+    backend.run_ssh_cmd_result = "malformed"
+    with pytest.raises(SshVirtshError, match="Unexpected run_ssh_cmd result for 'cmd': 'malformed'"):
+        virtsh.get_cmd_output("cmd")
+
+
+def test_ssh_virtsh_operations_require_a_backend():
+    xml_vars = {"QEMURAM": 1024, "QEMUCPUS": 1}
+    virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, variables=dict(xml_vars))
+    dummy = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=object(), variables=dict(xml_vars))
+
+    for operation in (
+        lambda: virtsh.run_cmd("test"),
+        lambda: virtsh.get_cmd_output("test"),
+        virtsh.stop_vm,
+        virtsh.start_serial_grab,
+        virtsh.stop_serial_grab,
+        lambda: virtsh.attach_to_running("guest"),
+        virtsh.define_and_start,
+    ):
+        with pytest.raises(SshVirtshError, match="No backend available to run svirt console operations"):
+            operation()
+
+    with pytest.raises(SshVirtshError, match="Backend does not support run_ssh_cmd"):
+        dummy.run_cmd("test")
+    with pytest.raises(SshVirtshError, match="Backend does not support run_ssh_cmd"):
+        dummy.get_cmd_output("test")
+    with pytest.raises(SshVirtshError, match="Backend does not support do_stop_vm_svirt"):
+        dummy.stop_vm()
+    with pytest.raises(SshVirtshError, match="Backend does not support start_serial_grab"):
+        dummy.start_serial_grab()
+    with pytest.raises(SshVirtshError, match="Backend does not support stop_serial_grab"):
+        dummy.stop_serial_grab()
+
+
+def test_ssh_virtsh_attach_to_running():
     backend = FakeBackend()
     virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=backend, variables={"QEMURAM": 1024, "QEMUCPUS": 1})
 
-    # run_cmd
-    assert virtsh.run_cmd("hostname") == (0, "output_stdout", "output_stderr")
-    assert backend.ssh_cmds[-1][0] == "hostname"
-
-    # run_cmd without backend and with backend without run_ssh_cmd
-    xml_vars = {"QEMURAM": 1024, "QEMUCPUS": 1}
-    virtsh_no_backend = SshVirtsh("svirt", {"hostname": "vm-host"}, variables=dict(xml_vars))
-    assert virtsh_no_backend.run_cmd("test") == 0
-    virtsh_dummy_backend = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=object(), variables=dict(xml_vars))
-    assert virtsh_dummy_backend.run_cmd("test") == 0
-
-    # get_cmd_output with short return
-    backend.run_ssh_cmd_result = "short_result"
-    assert virtsh.get_cmd_output("cmd", {"wantarray": True}) == ["short_result", ""]
-    assert virtsh.get_cmd_output("cmd") == "short_result"
-    backend.run_ssh_cmd_result = (0, "output_stdout", "output_stderr")
-
-    # get_cmd_output
-    out = virtsh.get_cmd_output("virsh list")
-    assert out == "output_stdout"
-    out_arr = virtsh.get_cmd_output("virsh list", {"wantarray": True})
-    assert out_arr == ["output_stdout", "output_stderr"]
-    assert virtsh_no_backend.get_cmd_output("virsh list", {"wantarray": True}) == ["", ""]
-    assert not virtsh_no_backend.get_cmd_output("virsh list")
-
-    # attach_to_running with empty name, string, and stop_vm=True/False
     virtsh.attach_to_running("")
     virtsh.attach_to_running("guest-vm")
     assert virtsh.name == "guest-vm"
     assert backend.serial_grab_started[-1] == "guest-vm"
-    assert virtsh.variables.get("SVIRT_KEEP_VM_RUNNING") == 1
+    assert virtsh.variables["SVIRT_KEEP_VM_RUNNING"] == 1
 
+    virtsh.variables["SVIRT_KEEP_VM_RUNNING"] = 0
     virtsh.attach_to_running({"name": "guest-vm2", "stop_vm": True})
     assert virtsh.name == "guest-vm2"
+    assert virtsh.variables["SVIRT_KEEP_VM_RUNNING"] == 0
 
-    virtsh_no_backend.attach_to_running({"name": "guest-vm3"})
-
-    # stop_vm
     virtsh.stop_vm()
     assert backend.stopped_svirt == 1
-    virtsh_no_backend.stop_vm()
-
-    # define_and_start
-    virtsh.define_and_start(pre_cleanup=True)
-    assert backend.stopped_svirt == 2
-    assert backend.ssh_calls[0][0].startswith("cat > /var/lib/libvirt/images/")
-    assert backend.serial_grab_started[-1] == "guest-vm2"
-
-    virtsh.define_and_start(pre_cleanup=False)
-    virtsh_no_backend.define_and_start(pre_cleanup=False)
-
-    # start_serial_grab, stop_serial_grab
     virtsh.start_serial_grab()
     virtsh.stop_serial_grab()
+    assert backend.serial_grab_started[-1] == "guest-vm2"
     assert backend.serial_grab_stopped[-1] == "guest-vm2"
-    virtsh_no_backend.start_serial_grab()
-    virtsh_no_backend.stop_serial_grab()
+
+
+def test_ssh_virtsh_define_and_start():
+    backend = FakeBackend()
+
+    def run_ssh_cmd(cmd, **kwargs):
+        backend.ssh_cmds.append((cmd, kwargs))
+        if " define " in cmd:
+            return (0, "", "")
+        if " start " in cmd:
+            return 0
+        if " dumpxml " in cmd:
+            return (0, "<domain type='kvm' id='7'><name>openQA-SUT-1</name></domain>", "")
+        msg = f"unexpected command {cmd}"
+        raise AssertionError(msg)
+
+    backend.run_ssh_cmd = run_ssh_cmd
+    virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=backend, variables={"QEMURAM": 1024, "QEMUCPUS": 1})
+
+    virtsh.define_and_start()
+
+    xml_file = "/var/lib/libvirt/images/openQA-SUT-1.xml"
+    assert backend.stopped_svirt == 1
+    assert backend.ssh_calls[0] == (
+        f"cat > {xml_file}",
+        {"keep_open": True, "hostname": "vm-host", "username": "root", "password": ""},
+    )
+    assert backend.channel.written[0].startswith("<domain type='kvm'>")
+    assert "<name>openQA-SUT-1</name>" in backend.channel.written[0]
+    assert backend.channel.eof_sent is True
+    assert backend.channel.closed is True
+    assert [cmd for cmd, _kwargs in backend.ssh_cmds] == [
+        f"virsh define {xml_file}",
+        "virsh start openQA-SUT-1 2> >(tee /tmp/os-autoinst-openQA-SUT-1-stderr.log >&2)",
+        "virsh dumpxml openQA-SUT-1",
+    ]
+    assert backend.ssh_cmds[0][1]["wantarray"] is True
+    assert virtsh.variables["VIRSH_VM_ID"] == "7"
+    assert backend.serial_grab_started[-1] == "openQA-SUT-1"
+
+    backend.stopped_svirt = 0
+    virtsh.define_and_start(pre_cleanup=False)
+    assert backend.stopped_svirt == 0
+
+    backend.channel.write_result = 0
+    with pytest.raises(SshVirtshError, match="ssh command failed"):
+        virtsh.define_and_start()
+
+    remote = SshVirtsh(
+        "svirt",
+        {"hostname": "vm-host"},
+        backend=backend,
+        variables={"QEMURAM": 1024, "QEMUCPUS": 1, "VMWARE_REMOTE_VMM": "-c esx://esx-host"},
+    )
+    assert remote.virsh() == "virsh -c esx://esx-host"
+
+
+def test_ssh_virtsh_define_and_start_failures():
+    backend = FakeBackend()
+    virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=backend, variables={"QEMURAM": 1024, "QEMUCPUS": 1})
+
+    for result, expected in (
+        ((1, "", "some define error\n"), "virsh define failed: some define error"),
+        ((2, "", None), "virsh define failed: exit code 2"),
+    ):
+        backend.run_ssh_cmd_result = result
+        with pytest.raises(SshVirtshError, match=expected):
+            virtsh.define_and_start()
+
+    def start_fails(cmd, **kwargs):
+        backend.ssh_cmds.append((cmd, kwargs))
+        if " define " in cmd:
+            return (0, "", "")
+        if " start " in cmd:
+            return 1
+        return (0, "<domain type='kvm'><name>openQA-SUT-1</name></domain>", "")
+
+    backend.run_ssh_cmd = start_fails
+    with pytest.raises(SshVirtshError, match=r"virsh start failed: 1\n\nvirsh domain XML:"):
+        virtsh.define_and_start()
+
+    def no_domain_id(cmd, **kwargs):
+        if " define " in cmd:
+            return (0, "", "")
+        if " start " in cmd:
+            return 0
+        return (0, "<domain type='kvm'><name>openQA-SUT-1</name></domain>", "")
+
+    backend.run_ssh_cmd = no_domain_id
+    virtsh.variables["VMWARE_VNC_OVER_WS"] = 1
+    with pytest.raises(SshVirtshError, match="virsh domain XML does not specify VM ID"):
+        virtsh.define_and_start(pre_cleanup=False)
+
+    virtsh.variables.pop("VMWARE_VNC_OVER_WS")
+    virtsh.define_and_start(pre_cleanup=False)
+    assert not virtsh.variables["VIRSH_VM_ID"]
+    assert not virtsh._domain_id("no xml here")
 
 
 def test_ssh_virtsh_retrying_timeouts():

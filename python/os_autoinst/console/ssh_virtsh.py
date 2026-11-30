@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import override
@@ -19,6 +20,7 @@ DEFAULT_SERIAL_PORT = 1
 DEFAULT_SERIAL_DEVICE = "console"
 DEFAULT_PROMPT_PATTERN = r"[#$]\s*$"
 MIN_CMD_OUTPUT_PARTS = 3
+DOMAIN_ID_PATTERN = re.compile(r"<domain\b[^>]*\bid=['\"]([^'\"]+)['\"]")
 
 
 class SshVirtshError(BackendError):
@@ -279,12 +281,22 @@ class SshVirtsh(Console):
         return self._get_xml().to_string()
 
     def run_cmd(self, cmd: str, domain: str = "default", **kwargs: object) -> object:
-        """Run command on hypervisor host via backend."""
-        creds = self.get_ssh_credentials(domain)
+        """Run cmd on the hypervisor host through the backend over SSH."""
+        run_ssh_cmd = self._backend_method("run_ssh_cmd")
+        credentials = self.get_ssh_credentials(domain)
+        return run_ssh_cmd(cmd, **credentials, **kwargs)
+
+    def _backend_method(self, name: str) -> object:
+        """Return one backend method, refusing to continue without a usable backend."""
         backend = self.backend
-        if backend is not None and hasattr(backend, "run_ssh_cmd"):
-            return backend.run_ssh_cmd(cmd, **creds, **kwargs)
-        return 0
+        if backend is None:
+            msg = "No backend available to run svirt console operations"
+            raise SshVirtshError(msg)
+        method = getattr(backend, name, None)
+        if not callable(method):
+            msg = f"Backend does not support {name}"
+            raise SshVirtshError(msg)
+        return method
 
     def run_cmd_retrying_on_timeouts(self, command: str, *args: object, **kwargs: object) -> object:
         """Run command, retrying if timeout occurs."""
@@ -300,61 +312,88 @@ class SshVirtsh(Console):
                 log.diag(f"Retrying '{command}' after running into timeout (attempt {attempt} of {attempts})")
 
     def get_cmd_output(self, cmd: str, args: dict[str, object] | None = None) -> object:
-        """Run command and return output."""
+        """Run command and return its stdout or stdout and stderr."""
         params = args or {}
-        dom = str(params.get("domain", "default"))
-        backend = self.backend
-        if backend is not None and hasattr(backend, "run_ssh_cmd"):
-            creds = self.get_ssh_credentials(dom)
-            ret = backend.run_ssh_cmd(cmd, **creds, timeout=params.get("timeout"), wantarray=True)
-            if isinstance(ret, (list, tuple)) and len(ret) >= MIN_CMD_OUTPUT_PARTS:
-                stdout, stderr = ret[1], ret[2]
-                return [stdout, stderr] if params.get("wantarray") else stdout
-            return [ret, ""] if params.get("wantarray") else ret
-        return ["", ""] if params.get("wantarray") else ""
+        run_ssh_cmd = self._backend_method("run_ssh_cmd")
+        credentials = self.get_ssh_credentials(str(params.get("domain", "default")))
+        ret = run_ssh_cmd(cmd, **credentials, timeout=params.get("timeout"), wantarray=True)
+        if not isinstance(ret, (list, tuple)) or len(ret) < MIN_CMD_OUTPUT_PARTS:
+            msg = f"Unexpected run_ssh_cmd result for '{cmd}': {ret!r}"
+            raise SshVirtshError(msg)
+        stdout, stderr = ret[1], ret[2]
+        return [stdout, stderr] if params.get("wantarray") else stdout
 
     def attach_to_running(self, args: object = None) -> None:
         """Attach to an already running VM."""
         name = args.get("name") if isinstance(args, dict) else args
         if name:
             self.name = str(name)
-        backend = self.backend
-        if backend is not None and hasattr(backend, "start_serial_grab"):
-            backend.start_serial_grab(self.name)
+        self._backend_method("start_serial_grab")(self.name)
         stop_vm_arg = args.get("stop_vm") if isinstance(args, dict) else False
         if not stop_vm_arg:
             self.variables["SVIRT_KEEP_VM_RUNNING"] = 1
 
     def stop_vm(self) -> None:
         """Stop VM via backend."""
-        backend = self.backend
-        if backend is not None and hasattr(backend, "do_stop_vm_svirt"):
-            backend.do_stop_vm_svirt()
+        self._backend_method("do_stop_vm_svirt")()
+
+    def virsh(self) -> str:
+        """Return the virsh command prefix including a remote VMM connection."""
+        command = "virsh"
+        remote = self.variables.get("VMWARE_REMOTE_VMM")
+        if remote:
+            command = f"{command} {remote}"
+        return command
+
+    @staticmethod
+    def _domain_id(config: object) -> str:
+        """Return the id attribute of the libvirt domain in dumpxml output."""
+        match = DOMAIN_ID_PATTERN.search(str(config))
+        return match.group(1) if match else ""
 
     def define_and_start(self, **kwargs: object) -> None:
-        """Define domain in libvirt and start it."""
-        backend = self.backend
+        """Define the domain in libvirt, start it and remember its VM id."""
+        run_ssh = self._backend_method("run_ssh")
         xml_data = self.domain_xml_string()
         xml_file = f"/var/lib/libvirt/images/{self.name}.xml"
-        if backend is not None and hasattr(backend, "run_ssh"):
-            backend.run_ssh(f"cat > {xml_file}", self.get_ssh_credentials(), input=xml_data)
-        if kwargs.get("pre_cleanup", True) and backend is not None and hasattr(backend, "do_stop_vm_svirt"):
-            backend.do_stop_vm_svirt()
-        self.run_cmd(f"virsh define {xml_file}")
-        self.run_cmd(f"virsh start {self.name}")
+        log.diag(f"Creating libvirt configuration file {xml_file}:\n{xml_data}")
+        ssh, chan = run_ssh(f"cat > {xml_file}", keep_open=True, **self.get_ssh_credentials())
+        if not chan.write(xml_data):
+            ssh.die_with_error()
+        chan.send_eof()
+        chan.close()
+
+        if kwargs.get("pre_cleanup", True):
+            self._backend_method("do_stop_vm_svirt")()
+
+        virsh = self.virsh()
+        ret, _stdout, stderr = self.run_cmd(f"{virsh} define {xml_file}", wantarray=True)
+        if ret:
+            detail = str(stderr or "").rstrip() or f"exit code {ret}"
+            msg = f"virsh define failed: {detail}"
+            raise SshVirtshError(msg)
+
+        ret = self.run_cmd(f"{virsh} start {self.name} 2> >(tee /tmp/os-autoinst-{self.name}-stderr.log >&2)")
+        log.diag(f"Dump actually used libvirt configuration file {'(broken)' if ret else '(working)'}")
+        config = self.get_cmd_output(f"{virsh} dumpxml {self.name}")
+        if ret:
+            msg = f"virsh start failed: {ret}\n\nvirsh domain XML:\n{config}"
+            raise SshVirtshError(msg)
+        vm_id = self._domain_id(config)
+        if not vm_id and self.variables.get("VMWARE_VNC_OVER_WS"):
+            msg = f"virsh domain XML does not specify VM ID which is required from VNC over WebSockets:\n{config}"
+            raise SshVirtshError(msg)
+        self.variables["VIRSH_VM_ID"] = vm_id
+
         self.start_serial_grab()
 
     def start_serial_grab(self) -> None:
         """Start serial grab on backend."""
-        backend = self.backend
-        if backend is not None and hasattr(backend, "start_serial_grab"):
-            backend.start_serial_grab(self.name)
+        self._backend_method("start_serial_grab")(self.name)
 
     def stop_serial_grab(self) -> None:
         """Stop serial grab on backend."""
-        backend = self.backend
-        if backend is not None and hasattr(backend, "stop_serial_grab"):
-            backend.stop_serial_grab(self.name)
+        self._backend_method("stop_serial_grab")(self.name)
 
 
 class SshVirtshSUT(Console):
