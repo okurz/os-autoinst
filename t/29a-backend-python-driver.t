@@ -16,6 +16,7 @@ use Test::MockObject;
 use Test::Output qw(combined_from stderr_from);
 use Test::Warnings qw(:all :report_warnings);
 use Cwd qw(abs_path);
+use Time::HiRes qw(sleep);
 use bmwqemu;
 
 # The driver's child process re-execs python, which discards the child's coverage and would
@@ -140,6 +141,24 @@ subtest 'the driver keeps the pipe contract and stops the framework' => sub {
     ok !$driver->process->is_running, 'stopping terminates the python framework process';
     ok !-e 'backend.run', 'stopping removes backend.run';
     combined_from { $driver->stop };
+};
+
+subtest 'a framework that already exited is reported instead of blocking' => sub {
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
+    my $mock = Test::MockModule->new('backend::python_driver');
+    $mock->redefine(
+        _python_code => sub {
+            'import os, time; from os_autoinst import ipc; '
+              . 'ipc.send_json(int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"]), {"QUIT": 1}); time.sleep(30)';
+        });
+    my $driver;
+    combined_from { $driver = backend::python_driver->new('null') };
+    sleep .5;
+    my $answer;
+    combined_from { $answer = eval { $driver->_send_json({cmd => 'mouse_hide'}) } };
+    is $answer, undef, 'a framework that quits is reported instead of blocking' or diag "died: $@";
+    ok !$driver->process->is_running, 'the framework is gone';
 };
 
 subtest 'sending to a driver without a process fails loudly' => sub {
