@@ -4,8 +4,8 @@
 #ifndef TINYCV_LEGACY_H
 #define TINYCV_LEGACY_H
 
-#include <stddef.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,8 +27,8 @@ LEGACY_API LegacyImage* legacy_image_from_ppm(const unsigned char* data, size_t 
 LEGACY_API const unsigned char* legacy_image_ppm_bytes(LegacyImage* s, size_t* out_len);
 
 LEGACY_API void legacy_image_search(LegacyImage* s, LegacyImage* needle,
-                         long x, long y, long width, long height, long margin,
-                         double* similarity, int* out_x, int* out_y, size_t* out_count);
+    long x, long y, long width, long height, long margin,
+    double* similarity, int* out_x, int* out_y, size_t* out_count);
 
 LEGACY_API LegacyImage* legacy_image_copy(LegacyImage* s);
 LEGACY_API long legacy_image_xres(LegacyImage* s);
@@ -46,25 +46,25 @@ LEGACY_API double legacy_image_similarity(LegacyImage* a, LegacyImage* b);
 LEGACY_API LegacyImage* legacy_image_absdiff(LegacyImage* a, LegacyImage* b);
 
 LEGACY_API LegacyVNCInfo* legacy_image_vncinfo(bool do_endian_conversion,
-                                    bool true_color,
-                                    unsigned int bytes_per_pixel,
-                                    unsigned int red_mask, unsigned int red_shift,
-                                    unsigned int green_mask, unsigned int green_shift,
-                                    unsigned int blue_mask, unsigned int blue_shift);
+    bool true_color,
+    unsigned int bytes_per_pixel,
+    unsigned int red_mask, unsigned int red_shift,
+    unsigned int green_mask, unsigned int green_shift,
+    unsigned int blue_mask, unsigned int blue_shift);
 LEGACY_API void legacy_vncinfo_destroy(LegacyVNCInfo* info);
 LEGACY_API void legacy_image_get_vnc_color(LegacyVNCInfo* info, unsigned int index, long* b, long* g, long* r);
 LEGACY_API void legacy_image_set_vnc_color(LegacyVNCInfo* info, unsigned int index,
-                                unsigned int red, unsigned int green, unsigned int blue);
+    unsigned int red, unsigned int green, unsigned int blue);
 
 LEGACY_API void legacy_image_fill_pixel(LegacyImage* a, const unsigned char* data, LegacyVNCInfo* info,
-                             long x, long y, long width, long height);
+    long x, long y, long width, long height);
 LEGACY_API void legacy_image_map_raw_data(LegacyImage* a, const unsigned char* data,
-                               unsigned int x, unsigned int y, unsigned int width, unsigned int height,
-                               LegacyVNCInfo* info);
+    unsigned int x, unsigned int y, unsigned int width, unsigned int height,
+    LegacyVNCInfo* info);
 LEGACY_API void legacy_image_map_raw_data_rgb555(LegacyImage* a, const unsigned char* data);
 LEGACY_API void legacy_image_map_raw_data_ast2100(LegacyImage* a, const unsigned char* data, size_t len);
 LEGACY_API long legacy_image_map_raw_data_zrle(LegacyImage* a, long x, long y, long w, long h,
-                                    LegacyVNCInfo* info, unsigned char* data, size_t len);
+    LegacyVNCInfo* info, unsigned char* data, size_t len);
 LEGACY_API void legacy_image_map_raw_data_uyvy(LegacyImage* a, const unsigned char* data);
 LEGACY_API void legacy_image_blend_image(LegacyImage* a, LegacyImage* s, long x, long y);
 
