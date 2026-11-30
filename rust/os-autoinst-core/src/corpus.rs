@@ -65,6 +65,25 @@ fn repo_path(relative: &str) -> String {
         .into_owned()
 }
 
+/// Per-process scratch directory for files both implementations must read.
+struct ScratchDir {
+    path: std::path::PathBuf,
+}
+
+impl ScratchDir {
+    fn new() -> ScratchDir {
+        let path = std::env::temp_dir().join(format!("tinycv-differential-{}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("create the corpus scratch directory");
+        ScratchDir { path }
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
 fn legacy_from_pixels(width: c_long, height: c_long, pixels: &[u8]) -> *mut LegacyImage {
     unsafe {
         let image = legacy_image_new(width, height);
@@ -547,6 +566,7 @@ pub fn run_differential_corpus() {
     );
 
     // ---- image_write round trip -------------------------------------------
+    let scratch = ScratchDir::new();
     for (path, extension) in [
         ("t/data/bootmenu.test.png", "png"),
         ("t/imgsearch/kde-logo.png", "png"),
@@ -554,8 +574,10 @@ pub fn run_differential_corpus() {
     ] {
         checks += 1;
         let c_path = CString::new(repo_path(path)).unwrap();
-        let output = format!("/tmp/opencode/tinycv-differential-write.{extension}");
-        let c_out = CString::new(output).unwrap();
+        let output = scratch
+            .path
+            .join(format!("tinycv-differential-write.{extension}"));
+        let c_out = CString::new(output.to_string_lossy().into_owned()).unwrap();
         unsafe {
             let legacy_file = legacy_image_read(c_path.as_ptr());
             let rust_file = crate::image_read(c_path.as_ptr());

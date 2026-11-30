@@ -64,11 +64,12 @@ mod tests {
 
     #[test]
     fn write_rejects_empty_images_and_unknown_extensions() {
+        let directory = std::env::temp_dir();
         let empty = Image::new(0, 0);
-        assert!(!write(&empty, Path::new("/tmp/opencode/empty.png")));
+        assert!(!write(&empty, &directory.join("tinycv-empty.png")));
         let flat = Image::new(1, 0);
-        assert!(!write(&flat, Path::new("/tmp/opencode/flat.png")));
+        assert!(!write(&flat, &directory.join("tinycv-flat.png")));
         let image = Image::from_raw(1, 1, vec![1, 2, 3]);
-        assert!(!write(&image, Path::new("/tmp/opencode/unknown.bmp")));
+        assert!(!write(&image, &directory.join("tinycv-unknown.bmp")));
     }
 }
