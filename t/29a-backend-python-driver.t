@@ -110,6 +110,8 @@ subtest 'the python implementation spawns the framework and writes the artifacts
     combined_from { OpenQA::Isotovideo::Backend->new };
     is path('os-autoinst.pid')->slurp, "$$", 'the pid file names this process';
     like path('backend.run')->slurp, qr/"backend"\s*:\s*"null"/, 'backend.run names the backend';
+    combined_from { $bmwqemu::backend->stop };
+    ok !$bmwqemu::backend->process->is_running, 'the framework is stopped';
 };
 
 subtest 'the driver keeps the pipe contract and stops the framework' => sub {
@@ -130,7 +132,8 @@ subtest 'the driver keeps the pipe contract and stops the framework' => sub {
     ok $assets->called('do_extract_assets'), 'the framework method is called';
 
     combined_from { $driver->mouse_hide(3) };
-    combined_from { ok $driver->start_vm, 'start_vm answers' };
+    my $started = eval { $driver->start_vm };
+    ok $started, 'start_vm answers' or diag "start_vm died: $@";
     like path('backend.run')->slurp, qr/"backend"\s*:\s*"null"/, 'backend.run names the backend';
 
     combined_from { $driver->stop };
