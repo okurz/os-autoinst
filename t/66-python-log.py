@@ -11,8 +11,8 @@ from os_autoinst import log
 PERL = "/usr/bin/perl"
 
 PERL_ORACLE = r"""
-use strict;
-use warnings;
+  use strict;
+  use warnings;
 use lib ".";
 use log;
 use Mojo::Log;

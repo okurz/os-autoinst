@@ -54,8 +54,8 @@ def test_save_vars_bytewise_parity_with_cpanel_json_xs(tmp_path: Path) -> None:
     py_bytes = py_file.read_bytes()
 
     perl_cmd = r"""
-use strict;
-use warnings;
+  use strict;
+  use warnings;
 use Cpanel::JSON::XS ();
 
 my $data = {

@@ -22,8 +22,8 @@ from os_autoinst.ipc import (
 
 PERL = "/usr/bin/perl"
 PERL_PRELUDE = """
-use strict;
-use warnings;
+  use strict;
+  use warnings;
 use lib qw(. ppmclibs);
 use myjsonrpc;
 use cv;
