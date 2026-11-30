@@ -234,7 +234,18 @@ package_gates() {
             package_gates s4f || return 1
             full_stack
             ;;
-        s4-svirt) style_gates && compile_gate && perl_tests "t/22-svirt.t t/29-backend-svirt.t" ;;
+        s4-svirt)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/22-svirt.t t/29-backend-svirt.t t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-ssh_virtsh_sut.t t/32-console_proxy.t" || return 1
+            python_coverage t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
+                t/67-python-state.py t/68-python-osutils.py t/test_os_autoinst_skeleton.py \
+                t/80-backend-framework.py t/80a-backend-screenshot.py t/80b-backend-capture.py \
+                t/80c-backend-console-serial.py t/81-console-registry.py t/82-qemu-builder.py \
+                t/82a-qemu-model.py t/82b-qemu-drive.py t/82c-qemu-proc-config.py \
+                t/82d-qemu-proc-images.py t/82e-qemu-qmp.py t/83-qemu-proc.py t/83a-qemu-backend.py \
+                t/85-ssh-screen.py t/85a-console-proxy.py t/86-ssh-virtsh.py t/87-backend-svirt.py
+            ;;
         s4-generalhw) style_gates && compile_gate && perl_tests "t/29-backend-generalhw.t" ;;
         s4-ipmi) style_gates && compile_gate && perl_tests "t/29-backend-ipmi.t" ;;
         s4-s390x) style_gates && compile_gate && perl_tests "t/29-backend-s390x.t" ;;
