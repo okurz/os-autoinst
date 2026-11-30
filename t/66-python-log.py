@@ -76,7 +76,7 @@ def test_golden_lines_match_perl_oracle(
     _run_perl_to_file(PERL_ORACLE, perl_log)
 
     assert _normalize(py_log.read_text(encoding="utf-8")) == _normalize(perl_log.read_text(encoding="utf-8"))
-    timestamp = r"\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}[+-]\d\d:\d\d\] \[debug\] \[pid:\d+\] "
+    timestamp = r"\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}(?:[+-]\d\d:\d\d|Z)\] \[debug\] \[pid:\d+\] "
     assert re.match(timestamp, py_log.read_text(encoding="utf-8"))
     assert re.match(timestamp, perl_log.read_text(encoding="utf-8"))
     assert bool("\x1b[" in py_log.read_text(encoding="utf-8")) is (disabled_var is None)

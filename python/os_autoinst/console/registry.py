@@ -1,0 +1,145 @@
+# Copyright SUSE LLC
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Console registry fed by a distribution's console configuration."""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import TYPE_CHECKING
+
+from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
+
+if TYPE_CHECKING:
+    from os_autoinst.backend.base import Backend
+    from os_autoinst.console.base import Console
+
+ERR_UNKNOWN_CLASS = "console class '{class_name}' for console '{name}' is not registered"
+ERR_LEGACY = "console '{name}' is still served by the legacy implementation"
+CONSOLE_IMPL_PREFIX = "OS_AUTOINST_IMPL_CONSOLE_"
+
+_CLASSES: dict[str, type[Console]] = {}
+
+
+def register_console(class_name: str, console_class: type[Console]) -> None:
+    """Register a Python console class under its Perl-style class name."""
+    _CLASSES[class_name] = console_class
+
+
+def _env_suffix(name: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "_", name.upper())
+
+
+class ConsoleRegistry:
+    """Instantiate and track consoles lazily from a distribution configuration."""
+
+    def __init__(
+        self,
+        consoles: dict[str, dict[str, object]],
+        *,
+        classes: dict[str, type[Console]] | None = None,
+        env: dict[str, str] | None = None,
+        variables: dict[str, object] | None = None,
+    ) -> None:
+        """Create a registry for the given console configuration."""
+        self._config = consoles
+        self._classes = dict(_CLASSES)
+        self._classes.update(classes or {})
+        self._env = os.environ if env is None else env
+        self._variables = variables or {}
+        self._instances: dict[str, Console] = {}
+        self._backend: Backend | None = None
+
+    def names(self) -> list[str]:
+        """Return configured console names."""
+        return list(self._config)
+
+    def implementation(self, name: str) -> str:
+        """Return the selected implementation for one console, defaulting to legacy."""
+        return self._env.get(f"{CONSOLE_IMPL_PREFIX}{_env_suffix(name)}", "legacy")
+
+    def attach(self, backend: Backend) -> None:
+        """Bind the registry and every existing console to a backend."""
+        self._backend = backend
+        for console in self._instances.values():
+            console.backend = backend
+
+    def add_console(self, name: str, args: dict[str, object], class_name: str = "consoles::console") -> None:
+        """Add or replace a console configuration entry."""
+        self._instances.pop(name, None)
+        self._config[name] = {"class": class_name, "args": args}
+
+    def persistent(self, name: str) -> bool:
+        """Return whether a console survives reset."""
+        return bool(self._config[name].get("persistent"))
+
+    def console(self, name: str) -> Console:
+        """Return the lazily instantiated console for a name."""
+        existing = self._instances.get(name)
+        if existing is not None:
+            return existing
+        if name not in self._config:
+            raise BackendError(ERR_NO_CONSOLE.format(name=name))
+        if self.implementation(name) != "python":
+            raise LegacyConsoleError(ERR_LEGACY.format(name=name))
+        class_name = self._config[name].get("class", "")
+        console_class = self._classes.get(class_name)
+        if console_class is None:
+            raise BackendError(ERR_UNKNOWN_CLASS.format(class_name=class_name, name=name))
+        console = console_class(
+            name,
+            dict(self._config[name].get("args", {})),
+            backend=self._backend,
+            variables=self._variables,
+        )
+        self._instances[name] = console
+        return console
+
+    def select(self, name: str) -> object:
+        """Select a console, returning its activation result or an error mapping."""
+        console = self.console(name)
+        try:
+            return {"activated": console.select()}
+        except Exception as err:  # ruff: ignore[blind-except]
+            return {"error": str(err)}
+
+    def reset(self, name: str) -> None:
+        """Reset one console."""
+        self.console(name).reset()
+
+    def reset_all(self) -> None:
+        """Reset every console except persistent ones."""
+        for name in list(self._config):
+            if not self.persistent(name):
+                self.reset(name)
+
+    def disable(self) -> None:
+        """Disable every console that supports disabling."""
+        for name in list(self._config):
+            console = self.console(name)
+            disable = getattr(console, "disable", None)
+            if callable(disable):
+                disable()
+
+    def reenable(self) -> None:
+        """Reactivate consoles that were active and support disabling."""
+        for name in list(self._config):
+            console = self.console(name)
+            if console.activated and callable(getattr(console, "disable", None)):
+                console.activate()
+
+    def save_snapshots(self, name: str) -> None:
+        """Ask consoles with state to save their snapshot."""
+        for console_name in list(self._config):
+            console = self.console(console_name)
+            save = getattr(console, "save_snapshot", None)
+            if callable(save):
+                save(name)
+
+    def load_snapshots(self, name: str) -> None:
+        """Ask consoles with state to load their snapshot."""
+        for console_name in list(self._config):
+            console = self.console(console_name)
+            load = getattr(console, "load_snapshot", None)
+            if callable(load):
+                load(name)
