@@ -183,6 +183,11 @@ $ENV{LC_ALL} = 'en_US.UTF-8';
 $ENV{LANG} = 'en_US.UTF-8';
 
 my %VALID_IMPLS = (legacy => 1, rust => 1, python => 1);
+my %COMPONENT_VALUES = (
+    VIDEOENCODER => {legacy => 1, rust => 1},
+    SND2PNG => {legacy => 1, rust => 1},
+    DEBUGVIEWER => {legacy => 1, python => 1},
+);
 our %COMPONENT_IMPLS;
 
 sub resolve_component_registry (@args) {
@@ -193,7 +198,7 @@ sub resolve_component_registry (@args) {
         }
     }
 
-    my %components = map { $_ => 1 } qw(AUTOTEST BACKEND COMMANDS ISOTOVIDEO);
+    my %components = map { $_ => 1 } qw(AUTOTEST BACKEND COMMANDS ISOTOVIDEO VIDEOENCODER SND2PNG DEBUGVIEWER);
     for my $k (keys %ENV) {
         if ($k =~ /^OS_AUTOINST_IMPL_([A-Z0-9_]+)$/) {
             $components{$1} = 1;
@@ -208,8 +213,9 @@ sub resolve_component_registry (@args) {
     for my $comp (sort keys %components) {
         my $var_name = "OS_AUTOINST_IMPL_$comp";
         my $val = $ENV{$var_name} // $bmwqemu::vars{$var_name} // 'legacy';
-        if (!$VALID_IMPLS{$val}) {
-            die "FATAL: Invalid implementation for $var_name: '$val'. Must be one of: legacy, rust, python\n";
+        my $allowed = $COMPONENT_VALUES{$comp} // \%VALID_IMPLS;
+        if (!$allowed->{$val}) {
+            die "FATAL: Invalid implementation for $var_name: '$val'. Must be one of: " . join(', ', sort keys %$allowed) . "\n";
         }
         $COMPONENT_IMPLS{$comp} = $val;
         $bmwqemu::vars{$var_name} = $val;

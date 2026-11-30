@@ -184,7 +184,8 @@ package_gates() {
         s1)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/26-video_stream.t t/47-snd2png.t t/14-debugging-tools.t" || return 1
+            perl_tests "t/26-video_stream.t t/47-snd2png.t t/14-debugging-tools.t t/14-isotovideo-component-registry.t t/71-videoencoder-ab.t t/72-snd2png-ab.t" || return 1
+            python_coverage || return 1
             rust_gates
             ;;
         s2a | s2b)
