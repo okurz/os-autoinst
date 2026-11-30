@@ -46,7 +46,7 @@ def _setup_vars(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OS_AUTOINST_MMAPI_RETRY_COUNT", "2")
     monkeypatch.setenv("OS_AUTOINST_MMAPI_RETRY_INTERVAL", "0.001")
     monkeypatch.setenv("OS_AUTOINST_MMAPI_POLL_INTERVAL", "0.001")
-    mmapi.set_custom_opener(None)
+    mmapi._set_custom_opener(None)
 
 
 def test_env_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,13 +102,19 @@ def test_api_call_mandatory_options() -> None:
         mmapi.api_call_2("get", "test")
 
 
+def test_set_app() -> None:
+    mmapi.set_app("dummy_app")
+    assert mmapi._app == "dummy_app"
+    mmapi.set_app(None)
+
+
 def test_api_call_success_and_retries() -> None:
     opener = DummyOpener([
         urllib.error.HTTPError("http://u", 500, "error", {}, io.BytesIO(b"err")),
         DummyHTTPResponse(b'{"jobs": [1]}', 200),
         DummyHTTPResponse(b"{}", 200),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
 
     vars.set_var("OPENQA_URL", "http://openqa.example.com/subpath/")
     tx = mmapi.api_call_2("get", "jobs?existing=1", {"extra": "2"})
@@ -118,11 +124,12 @@ def test_api_call_success_and_retries() -> None:
     res = mmapi.api_call("get", "jobs")
     assert res.code == 200
 
-
-def test_api_call_exhausted_tries(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mmapi, "get_retry_count", lambda: 0)
-    with pytest.raises(RuntimeError, match="Missing mandatory options"):
-        mmapi.api_call_2("get", "jobs")
+    # Assert wire contract
+    assert len(opener.calls) == 3
+    first_call = opener.calls[0]
+    assert first_call.full_url == "http://openqa.example.com/subpath/api/v1/jobs?existing=1&extra=2"
+    assert first_call.headers["X-api-jobtoken"] == "secret-token"
+    assert first_call.get_method() == "GET"
 
 
 def test_find_worker_branches() -> None:
@@ -142,7 +149,7 @@ def test_api_call_connection_error() -> None:
         urllib.error.URLError("connection failed"),
         urllib.error.URLError("connection failed"),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
 
     tx = mmapi.api_call_2("get", "test")
     assert tx.res.code == 0
@@ -162,7 +169,7 @@ def test_get_children_and_parents() -> None:
         DummyHTTPResponse(b"err", 500),
         DummyHTTPResponse(b"err", 500),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
 
     assert mmapi.get_children_by_state("done") == [10, 20]
     assert mmapi.get_children() == {"1": "running"}
@@ -182,7 +189,7 @@ def test_get_job_info_and_id() -> None:
         DummyHTTPResponse(b"err", 500),
         DummyHTTPResponse(b"err", 500),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
 
     assert mmapi.get_job_info(100) == {"id": 100, "name": "test"}
     assert mmapi.get_job_info(100) is None
@@ -223,7 +230,7 @@ def test_get_job_autoinst_url_and_vars() -> None:
         DummyHTTPResponse(b"err", 500),
         DummyHTTPResponse(b"err", 500),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
 
     url1 = mmapi.get_job_autoinst_url(101)
     assert url1 == "http://custom-host:20023/tok1"
@@ -239,7 +246,7 @@ def test_get_job_autoinst_url_and_vars() -> None:
     assert mmapi.get_job_autoinst_vars(101) is None
 
     opener_err = DummyOpener([DummyHTTPResponse(b"err", 500), DummyHTTPResponse(b"err", 500)])
-    mmapi.set_custom_opener(opener_err)
+    mmapi._set_custom_opener(opener_err)
     assert mmapi.get_job_autoinst_url(101) is None
 
 
@@ -248,11 +255,11 @@ def test_wait_for_children() -> None:
         DummyHTTPResponse(b'{"jobs": {"1": "running", "2": "scheduled"}}', 200),
         DummyHTTPResponse(b'{"jobs": {"1": "done", "2": "cancelled"}}', 200),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
     mmapi.wait_for_children()
 
     opener_fail = DummyOpener([DummyHTTPResponse(b"err", 500)])
-    mmapi.set_custom_opener(opener_fail)
+    mmapi._set_custom_opener(opener_fail)
     with pytest.raises(RuntimeError, match="Failed to wait for children"):
         mmapi.wait_for_children()
 
@@ -262,10 +269,10 @@ def test_wait_for_children_to_start() -> None:
         DummyHTTPResponse(b'{"jobs": {"1": "scheduled"}}', 200),
         DummyHTTPResponse(b'{"jobs": {"1": "running"}}', 200),
     ])
-    mmapi.set_custom_opener(opener)
+    mmapi._set_custom_opener(opener)
     mmapi.wait_for_children_to_start()
 
     opener_fail = DummyOpener([DummyHTTPResponse(b"err", 500)])
-    mmapi.set_custom_opener(opener_fail)
+    mmapi._set_custom_opener(opener_fail)
     with pytest.raises(RuntimeError, match="Failed to wait for children to start"):
         mmapi.wait_for_children_to_start()

@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
 
 from os_autoinst import log, mmapi
@@ -97,20 +96,16 @@ def _log(
     subject = "Paused"
 
     if amend is not None:
-        autotest_mod = sys.modules.get("os_autoinst.autotest")
-        current_test = getattr(autotest_mod, "current_test", None) if autotest_mod else None
-        if current_test and hasattr(current_test, "remove_last_result"):
-            current_test.remove_last_result()
+        from os_autoinst import autotest  # ruff: ignore[import-outside-top-level]
+
+        autotest.current_test.remove_last_result()  # type: ignore[union-attr]
         mins = int(amend // ONE_MINUTE)
         secs = int(amend % ONE_MINUTE)
         subject = f"{subject} {mins}m{secs}s"
 
-    testapi_mod = sys.modules.get("os_autoinst.testapi")
-    record_info = getattr(testapi_mod, "record_info", None) if testapi_mod else None
-    if callable(record_info):
-        record_info(subject, msg)
-    else:
-        log.diag(f"{subject}: {msg}")
+    from os_autoinst import testapi  # ruff: ignore[import-outside-top-level]
+
+    testapi.record_info(subject, msg)
 
 
 def _api_call_with_logging_and_error_handling(

@@ -87,9 +87,16 @@ class Transaction:
 
 
 _custom_opener: urllib.request.OpenerDirector | None = None
+_app: object = None
 
 
-def set_custom_opener(opener: urllib.request.OpenerDirector | None) -> None:
+def set_app(app_arg: object) -> None:
+    """Set Mojolicious or WSGI app application reference matching mmapi.pm:53."""
+    global _app  # ruff: ignore[global-statement]
+    _app = app_arg
+
+
+def _set_custom_opener(opener: urllib.request.OpenerDirector | None) -> None:
     """Set custom urllib opener director for test mocking."""
     global _custom_opener  # ruff: ignore[global-statement]
     _custom_opener = opener
@@ -163,7 +170,7 @@ def api_call_2(
         full_url = f"{full_url}{sep}{query_string}"
 
     expected = expected_codes if expected_codes is not None else CODES_EXPECTED_BY_DEFAULT
-    tries = get_retry_count()
+    tries = max(1, get_retry_count())
     total_tries = tries
     tx: Transaction | None = None
 
@@ -179,9 +186,7 @@ def api_call_2(
             log.diag(f"api_call_2 failed, retries left: {tries} of {total_tries}")
             time.sleep(get_retry_interval())
 
-    if tx is None:
-        raise RuntimeError(ERR_MISSING_OPTIONS)
-    return tx
+    return tx  # type: ignore[return-value]
 
 
 def api_call(
