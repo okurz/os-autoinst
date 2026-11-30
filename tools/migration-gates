@@ -84,6 +84,33 @@ python_coverage() {
     run py-coverage-report python3 -m coverage report --fail-under="$coverage_min"
 }
 
+# Scope a package's coverage to the modules it owns. The package's own tests must
+# reach the bar without another package's tests, and every named path must have
+# data: coverage report silently omits a path it has never imported.
+python_coverage_for() {
+    local paths=$1
+    shift
+    if [[ ! -d python/os_autoinst ]]; then
+        note python-coverage "python/os_autoinst absent yet"
+        return 0
+    fi
+    local path_list json
+    IFS=, read -r -a path_list <<< "$paths"
+    json=${log_file%.log}-python-coverage.json
+    run py-coverage env PYTHONPATH=python python3 -m coverage run --branch --source=python/os_autoinst \
+        -m pytest -q "$@" || return 1
+    run py-coverage-report python3 -m coverage report --fail-under="$coverage_min" --include="$paths" || return 1
+    run py-coverage-json python3 -m coverage json --include="$paths" -o "$json" || return 1
+    run py-coverage-named python3 -c '
+import json, os, sys
+files = json.load(open(sys.argv[1], encoding="utf-8")).get("files", {})
+missing = [p for p in sys.argv[2:] if not any(k == p or k.endswith(os.sep + p) for k in files)]
+if missing:
+    print("no coverage data for: " + ", ".join(missing), file=sys.stderr)
+    raise SystemExit(1)
+' "$json" "${path_list[@]}" || return 1
+}
+
 rust_gates() {
     if [[ ! -f rust/Cargo.toml ]]; then
         note rust-gates "rust/Cargo.toml absent yet"
@@ -181,14 +208,15 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/12-bmwqemu.t t/15-logging.t t/16-send_with_fd.t t/13-osutils.t" || return 1
-            python_coverage t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
+            python_coverage_for "python/os_autoinst/__init__.py,python/os_autoinst/ipc.py,python/os_autoinst/log.py,python/os_autoinst/osutils.py,python/os_autoinst/state.py,python/os_autoinst/vars.py" \
+                t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
                 t/67-python-state.py t/68-python-osutils.py t/test_os_autoinst_skeleton.py
             ;;
         s1)
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/26-video_stream.t t/47-snd2png.t t/14-debugging-tools.t t/14-isotovideo-component-registry.t t/71-videoencoder-ab.t t/72-snd2png-ab.t" || return 1
-            python_coverage || return 1
+            python_coverage_for "python/os_autoinst/debugviewer.py" t/70-debugviewer.py
             rust_gates
             ;;
         s2a)
@@ -202,7 +230,7 @@ package_gates() {
             compile_gate || return 1
             perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t t/73-tinycv-differential.t" || return 1
             run rust-release cargo build --release --offline --manifest-path rust/Cargo.toml -p os-autoinst-core || return 1
-            python_coverage t t/84-python-core.py || return 1
+            python_coverage_for "python/os_autoinst/core.py" t/84-python-core.py || return 1
             rust_gates
             ;;
         s2c)
@@ -210,14 +238,15 @@ package_gates() {
             compile_gate || return 1
             perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t t/73-tinycv-differential.t" || return 1
             run rust-release cargo build --release --offline --manifest-path rust/Cargo.toml -p os-autoinst-core || return 1
-            python_coverage t t/84-python-core.py || return 1
+            python_coverage_for "python/os_autoinst/core.py" t/84-python-core.py || return 1
             rust_gates
             ;;
         s3)
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/07-commands.t t/19-isotovideo-command-processing.t" || return 1
-            python_coverage t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
+            python_coverage_for "python/os_autoinst/commands.py,python/os_autoinst/commands_app.py,python/os_autoinst/commands_http.py,python/os_autoinst/commands_protocol.py" \
+                t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
                 t/67-python-state.py t/68-python-osutils.py t/test_os_autoinst_skeleton.py \
                 t/74-commands-http.py t/75-commands-ws.py t/76-commands-daemon.py
             ;;
@@ -225,7 +254,8 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/18-backend-qemu.t t/18-qemu.t t/18-qemu-options.t t/29-backend-driver.t t/23-baseclass.t t/32-console_proxy.t" || return 1
-            python_coverage t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
+            python_coverage_for "python/os_autoinst/backend/__init__.py,python/os_autoinst/backend/abstract.py,python/os_autoinst/backend/base.py,python/os_autoinst/backend/capture.py,python/os_autoinst/backend/consoles.py,python/os_autoinst/backend/errors.py,python/os_autoinst/backend/qemu.py,python/os_autoinst/backend/screenshot.py,python/os_autoinst/backend/serial.py,python/os_autoinst/console/__init__.py,python/os_autoinst/console/base.py,python/os_autoinst/console/registry.py,python/os_autoinst/qemu/__init__.py,python/os_autoinst/qemu/blockdev.py,python/os_autoinst/qemu/builder.py,python/os_autoinst/qemu/controller.py,python/os_autoinst/qemu/drive.py,python/os_autoinst/qemu/mutparams.py,python/os_autoinst/qemu/network.py,python/os_autoinst/qemu/pflash.py,python/os_autoinst/qemu/proc.py,python/os_autoinst/qemu/qmp.py,python/os_autoinst/qemu/snapshot.py,python/os_autoinst/qemu/state.py,python/os_autoinst/qemu/storage.py" \
+                t/64-python-ipc-parity.py t/65-python-vars.py t/66-python-log.py \
                 t/67-python-state.py t/68-python-osutils.py t/test_os_autoinst_skeleton.py \
                 t/80-backend-framework.py t/80a-backend-screenshot.py t/80b-backend-capture.py \
                 t/80c-backend-console-serial.py t/81-console-registry.py t/82-qemu-builder.py \
@@ -234,21 +264,70 @@ package_gates() {
             ;;
         s4-qemu)
             package_gates s4f || return 1
+            python_coverage_for "python/os_autoinst/backend/qemu.py" t/83a-qemu-backend.py || return 1
             full_stack
             ;;
-        s4-svirt) style_gates && compile_gate && perl_tests "t/22-svirt.t t/29-backend-svirt.t" ;;
-        s4-generalhw) style_gates && compile_gate && perl_tests "t/29-backend-generalhw.t" ;;
-        s4-ipmi) style_gates && compile_gate && perl_tests "t/29-backend-ipmi.t" ;;
-        s4-s390x) style_gates && compile_gate && perl_tests "t/29-backend-s390x.t" ;;
-        s4-spvm) style_gates && compile_gate && perl_tests "t/25-spvm.t t/29-backend-spvm.t" ;;
-        s4-pvm-hmc) style_gates && compile_gate && note pvm-hmc-tests "no existing test for backend/pvm_hmc.pm" ;;
-        s4-vagrant) style_gates && compile_gate && perl_tests "t/33-vagrant.t" ;;
-        s4-null) style_gates && compile_gate && perl_tests "t/29-backend-null.t" ;;
+        s4-svirt)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/22-svirt.t t/29-backend-svirt.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/svirt.py,python/os_autoinst/console/ssh_screen.py,python/os_autoinst/console/ssh_virtsh.py,python/os_autoinst/console/console_proxy.py,python/os_autoinst/console/registry.py" \
+                t/81-console-registry.py t/85-ssh-screen.py t/85a-console-proxy.py \
+                t/86-ssh-virtsh.py t/87-backend-svirt.py
+            ;;
+        s4-generalhw)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/29-backend-generalhw.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/generalhw.py" t/89-generalhw.py
+            ;;
+        s4-ipmi)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/29-backend-ipmi.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/ipmi.py" t/90-ipmi.py
+            ;;
+        s4-s390x)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/29-backend-s390x.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/s390x.py" t/91-s390x.py
+            ;;
+        s4-spvm)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/25-spvm.t t/29-backend-spvm.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/spvm.py" t/92-spvm.py
+            ;;
+        s4-pvm-hmc)
+            style_gates || return 1
+            compile_gate || return 1
+            note pvm-hmc-tests "no existing test for backend/pvm_hmc.pm"
+            python_coverage_for "python/os_autoinst/backend/pvm_hmc.py" t/93-pvm-hmc.py
+            ;;
+        s4-vagrant)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/33-vagrant.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/vagrant.py" t/94-vagrant.py
+            ;;
+        s4-null)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/29-backend-null.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/null.py" t/95-null.py
+            ;;
         s4-virt) style_gates && compile_gate && note virt-tests "no existing test for backend/virt.pm" ;;
         s4-vmware) style_gates && compile_gate && perl_tests "t/27-consoles-vmware.t" ;;
         s4-s3270) style_gates && compile_gate && perl_tests "t/27-consoles-s3270.t" ;;
         s4-ssh) style_gates && compile_gate && perl_tests "t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-sshIucvconn.t t/27-consoles-sshX3270.t t/27-consoles-sshXtermIPMI.t t/27-consoles-sshXtermVt.t t/27-consoles-ssh_virtsh_sut.t t/31-sshSerial.t" ;;
-        s4-video-stream) style_gates && compile_gate && perl_tests "t/26-video_stream.t" ;;
+        s4-video-stream)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/26-video_stream.t" || return 1
+            python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py" \
+                t/88-video-stream-console.py
+            ;;
         s5)
             style_gates || return 1
             compile_gate || return 1
