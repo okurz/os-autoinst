@@ -4,5 +4,13 @@
 
 from os_autoinst.console.base import Console
 from os_autoinst.console.registry import ConsoleRegistry, register_console
+from os_autoinst.console.video_base import VideoBaseConsole
+from os_autoinst.console.video_stream import VideoStreamConsole
 
-__all__ = ["Console", "ConsoleRegistry", "register_console"]
+__all__ = [
+    "Console",
+    "ConsoleRegistry",
+    "VideoBaseConsole",
+    "VideoStreamConsole",
+    "register_console",
+]
