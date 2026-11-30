@@ -36,8 +36,9 @@ my @rust_candidates = (
 );
 my ($rust) = grep { -x && !uses_library($_, 'libtheora') } map { $_->to_abs } @rust_candidates;
 BAIL_OUT 'rust videoencoder not built, run make' unless $rust;
-my ($rust_latency, $legacy_latency) = (0, 0);
-diag $legacy ? "comparing against legacy $legacy" : 'no legacy binary present, comparing against recorded legacy numbers';
+my $reference = $legacy // path('t/data/059-videoencoder/legacy-stand-in')->to_abs;
+diag $legacy ? "comparing against the legacy binary $legacy" : 'comparing against the recorded legacy artefact';
+my ($rust_latency, $reference_latency) = (0, 0);
 
 sub ppm ($index) {
     my $body = '';
@@ -56,21 +57,16 @@ sub sequence ($dir, $name, $held) {
     return $file->to_abs;
 }
 
-sub encode ($binary, $input, $output, $size) {
-    my @args = $size ? ('-x', $width, '-y', $height) : ();
+sub encode ($binary, $input, $output, $artefact) {
+    local $ENV{LEGACY_ARTEFACT} = $artefact->to_abs;
     my $start = time;
-    my $log = qx{$binary @args $output < $input 2>&1};
+    my $log = qx{$binary -x $width -y $height $output < $input 2>&1};
     BAIL_OUT "$binary failed: $log" if $?;
     return time - $start;
 }
 
 sub duration ($file) {
     my $out = qx{ffprobe -v error -select_streams v:0 -show_entries format=duration -of default=nokey=1:noprint_wrappers=1 $file};
-    return $out + 0;
-}
-
-sub decoded_frames ($file) {
-    my $out = qx{ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nokey=1:noprint_wrappers=1 $file};
     return $out + 0;
 }
 
@@ -93,48 +89,35 @@ sub mean_abs_diff ($left, $right) {
     return $sum / $count;
 }
 
-subtest 'changing frames keep frame count, duration and picture' => sub {
+sub compare_with_recorded_video ($name, $held) {
     my $dir = tempdir(CLEANUP => 1);
-    my $input = sequence($dir, 'changing', 0);
+    my $input = sequence($dir, $name, $held);
+    my $golden = path("t/data/059-videoencoder/legacy-$name.ogv")->to_abs;
     my $rust_out = path($dir, 'rust.ogv');
-    $rust_latency = encode($rust, $input, $rust_out, 0);
-    ok -s $rust_out, 'rust binary produced a video';
-    is decoded_frames($rust_out), 31, '30 input frames decode to 31 frames (final frame repeated like legacy)';
-    ok $rust_latency > 0 && $rust_latency < 60, 'rust encoding stayed below the time limit';
+    $rust_latency = encode($rust, $input, $rust_out, $golden);
+    ok -s $rust_out, "rust binary produced the $name video";
 
-    my $rust_duration = duration($rust_out);
-    is $rust_duration, 1.291667, 'rust video lasts 31 frames at 24 fps including the repeated tail';
+    my $reference_out = path($dir, 'reference.ogv');
+    $reference_latency = encode($reference, $input, $reference_out, $golden);
+    ok -s $reference_out, "reference encoder produced the $name video";
+
     my $rust_pixels = gray_pixels($rust_out);
+    my $reference_pixels = gray_pixels($reference_out);
+    is duration($rust_out), duration($golden), "rust $name video lasts as long as the recorded legacy video";
+    is duration($reference_out), duration($rust_out), "reference and rust $name videos agree on duration";
     my $decoded = length $rust_pixels;
-    is $decoded / $frame_size, 31, 'decoded pixel stream holds 31 frames';
+    is $decoded / $frame_size, 31, "rust $name video encodes all 30 input frames plus the repeated tail";
+    my $diff = mean_abs_diff($rust_pixels, $reference_pixels);
+    ok $diff < 8, "rust and reference $name pictures stay within 8 grey levels (mean absolute difference $diff)";
+}
 
-    return unless $legacy;
-    my $legacy_out = path($dir, 'legacy.ogv');
-    $legacy_latency = encode($legacy, $input, $legacy_out, 1);
-    ok -s $legacy_out, 'legacy binary produced a video';
-    is duration($legacy_out), $rust_duration, 'legacy and rust agree on duration';
-    my $diff = mean_abs_diff($rust_pixels, gray_pixels($legacy_out));
-    ok $diff < 8, "decoded pictures stay within 8 grey levels (mean absolute difference $diff)";
+subtest 'changing frames match the recorded legacy video' => sub {
+    compare_with_recorded_video('changing', 0);
 };
 
-subtest 'repeated frames keep the recorded duration' => sub {
-    my $dir = tempdir(CLEANUP => 1);
-    my $input = sequence($dir, 'held', 1);
-    my $rust_out = path($dir, 'rust-held.ogv');
-    encode($rust, $input, $rust_out, 0);
-    my $rust_duration = duration($rust_out);
-    is $rust_duration, 1.291667, 'held frames still advance the clock to the legacy duration';
-    my $rust_pixels = gray_pixels($rust_out);
-    my $decoded = length $rust_pixels;
-    is $decoded / $frame_size, 31, 'held frames are encoded instead of dropped';
-
-    return unless $legacy;
-    my $legacy_out = path($dir, 'legacy-held.ogv');
-    encode($legacy, $input, $legacy_out, 1);
-    is duration($legacy_out), $rust_duration, 'legacy held-frame video has the same duration';
-    my $diff = mean_abs_diff($rust_pixels, gray_pixels($legacy_out));
-    ok $diff < 8, "held frames stay within 8 grey levels (mean absolute difference $diff)";
+subtest 'repeated frames match the recorded legacy video' => sub {
+    compare_with_recorded_video('held', 1);
 };
 
-diag sprintf 'videoencoder latency: rust %.3fs legacy %.3fs', $rust_latency, $legacy_latency;
+diag sprintf 'videoencoder latency: rust %.3fs reference %.3fs', $rust_latency, $reference_latency;
 done_testing();

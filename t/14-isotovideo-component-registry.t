@@ -62,6 +62,12 @@ subtest 'leaf tool implementations resolve and default to legacy' => sub {
     like $out, qr/Component registry: OS_AUTOINST_IMPL_DEBUGVIEWER=legacy/, 'debugviewer defaults to legacy';
 };
 
+subtest 'component implementation passed as job variable' => sub {
+    my $workdir = tempdir(CLEANUP => 1);
+    my $out = qx{$^X -Ilib -I. "$abs_script" --workdir "$workdir" OS_AUTOINST_IMPL_SND2PNG=rust CASEDIR="$data_dir" BACKEND=null _EXIT_AFTER_SCHEDULE=1 2>&1};
+    like $out, qr/Component registry: OS_AUTOINST_IMPL_SND2PNG=rust/, 'job variable resolves to rust';
+};
+
 subtest 'leaf tool implementations reject foreign values' => sub {
     my $workdir = tempdir(CLEANUP => 1);
     local $ENV{OS_AUTOINST_IMPL_DEBUGVIEWER} = 'rust';

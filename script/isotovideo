@@ -237,7 +237,7 @@ try {
     $runner = OpenQA::Isotovideo::Runner->new;
     $runner->init(@ARGV);
     for my $comp (keys %COMPONENT_IMPLS) {
-        $bmwqemu::vars{"OS_AUTOINST_IMPL_$comp"} = $COMPONENT_IMPLS{$comp};
+        $bmwqemu::vars{"OS_AUTOINST_IMPL_$comp"} = get_component_impl($comp);
     }
     try { bmwqemu::save_vars() } catch ($e) { };
     spawn_debuggers;

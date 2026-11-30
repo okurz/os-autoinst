@@ -17,7 +17,7 @@ use Mojo::File qw(path tempdir);
 use Mojo::Util qw(scope_guard);
 
 my $dir = $ENV{OS_AUTOINST_FULL_STACK_TEST_DIR} // tempdir("$FindBin::Script-XXXX", TMPDIR => 1);
-my $toplevel_dir = "$Bin/..";
+my $toplevel_dir = abs_path("$Bin/..");
 my $data_dir = "$Bin/data/";
 my $pool_dir = "$dir/pool/";
 mkdir $pool_dir;
@@ -56,7 +56,7 @@ path('vars.json')->spew(<<"EOV");
 EOV
 # create screenshots
 path('live_log')->touch;
-system "cd $toplevel_dir && perl $toplevel_dir/isotovideo --workdir $pool_dir -d 2>&1 | tee $pool_dir/autoinst-log.txt";
+system "cd $toplevel_dir && perl $toplevel_dir/script/isotovideo --workdir $pool_dir -d 2>&1 | tee $pool_dir/autoinst-log.txt";
 my $log = path('autoinst-log.txt')->slurp;
 my $version = -e "$toplevel_dir/.git" ? qr/[a-f0-9]+/ : 'UNKNOWN';
 like $log, qr/Current version is $version [interface v[0-9]+]/, 'version read from git';
