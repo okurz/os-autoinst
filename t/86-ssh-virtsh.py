@@ -217,6 +217,80 @@ def test_ssh_virtsh_init_and_credentials():
     }
 
 
+def test_ssh_virtsh_uefi_loader():
+    backend = FakeBackend()
+
+    def firmware_present(cmd, **kwargs):
+        backend.ssh_cmds.append((cmd, kwargs))
+        return 0 if cmd == "test -e /usr/share/qemu/ovmf-x86_64-ms-code.bin" else 1
+
+    backend.run_ssh_cmd = firmware_present
+    variables = {"QEMURAM": 1024, "QEMUCPUS": 1, "UEFI": 1, "ARCH": "x86_64"}
+    virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=backend, variables=dict(variables))
+    xml = virtsh.domain_xml_string()
+    assert "<loader>/usr/share/qemu/ovmf-x86_64-ms-code.bin</loader>" in xml
+    assert [cmd for cmd, _kwargs in backend.ssh_cmds] == [
+        "test -e /usr/share/qemu/ovmf-x86_64-ms-4m-code.bin",
+        "test -e /usr/share/qemu/ovmf-x86_64-ms-code.bin",
+    ]
+
+    no_secure_boot = SshVirtsh(
+        "svirt",
+        {"hostname": "vm-host"},
+        backend=backend,
+        variables={**variables, "UEFI_SECURE_BOOT": 0},
+    )
+    assert no_secure_boot.ovmf_locations()[0] == "/usr/share/qemu/ovmf-x86_64-4m-code.bin"
+    assert virtsh.ovmf_locations()[0] == "/usr/share/qemu/ovmf-x86_64-ms-4m-code.bin"
+
+    for extra in ({"ARCH": "s390x"}, {"VIRSH_VMM_FAMILY": "hyperv"}, {"UEFI": 0}):
+        backend.ssh_cmds.clear()
+        skipped = SshVirtsh(
+            "svirt",
+            {"hostname": "vm-host"},
+            backend=backend,
+            variables={**variables, **extra},
+        )
+        assert "<loader>" not in skipped.domain_xml_string()
+        assert not backend.ssh_cmds
+
+    def firmware_missing(cmd, **kwargs):
+        backend.ssh_cmds.append((cmd, kwargs))
+        return 1
+
+    backend.run_ssh_cmd = firmware_missing
+    missing = SshVirtsh(
+        "svirt",
+        {"hostname": "vm-host"},
+        backend=backend,
+        variables={**variables, "VIRSH_HOSTNAME": "uefi-host"},
+    )
+    with pytest.raises(SshVirtshError, match="No UEFI firmware can be found on hypervisor 'uefi-host'"):
+        missing.domain_xml_string()
+
+
+def test_ssh_virtsh_refuses_unported_vmware_provisioning():
+    backend = FakeBackend()
+    virtsh = SshVirtsh(
+        "svirt",
+        {"hostname": "vm-host"},
+        backend=backend,
+        variables={
+            "QEMURAM": 1024,
+            "QEMUCPUS": 1,
+            "VIRSH_VMM_FAMILY": "vmware",
+            "VMWARE_HOST": "esx-host",
+            "VMWARE_PASSWORD": "vmware-password",
+        },
+    )
+
+    with pytest.raises(SshVirtshError, match="VMware provisioning is not ported to the Python console"):
+        virtsh.define_and_start()
+
+    assert not backend.ssh_calls
+    assert not backend.ssh_cmds
+
+
 def test_ssh_virtsh_xml_helpers():
     virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, variables={"QEMURAM": 1024, "QEMUCPUS": 1})
     virtsh.add_pty({"port": 2})
@@ -348,7 +422,7 @@ def test_ssh_virtsh_attach_to_running():
     assert backend.serial_grab_stopped[-1] == "guest-vm2"
 
 
-def test_ssh_virtsh_define_and_start():
+def test_ssh_virtsh_define_and_start(capsys):
     backend = FakeBackend()
 
     def run_ssh_cmd(cmd, **kwargs):
@@ -364,8 +438,15 @@ def test_ssh_virtsh_define_and_start():
 
     backend.run_ssh_cmd = run_ssh_cmd
     virtsh = SshVirtsh("svirt", {"hostname": "vm-host"}, backend=backend, variables={"QEMURAM": 1024, "QEMUCPUS": 1})
+    virtsh.add_vnc({"password": "vnc-secret"})
 
     virtsh.define_and_start()
+
+    logged = capsys.readouterr().err
+    assert "vnc-secret" not in logged
+    assert "passwd='[masked]'" in logged
+    assert "passwd='vnc-secret'" in backend.channel.written[0]
+    assert virtsh._masked_xml("<domain/>") == "<domain/>"
 
     xml_file = "/var/lib/libvirt/images/openQA-SUT-1.xml"
     assert backend.stopped_svirt == 1

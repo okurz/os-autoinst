@@ -17,6 +17,17 @@ DEFAULT_SERIAL_PORT = 1
 DEFAULT_SERIAL_DEVICE = "console"
 MIN_CMD_OUTPUT_PARTS = 3
 DOMAIN_ID_PATTERN = re.compile(r"<domain\b[^>]*\bid=['\"]([^'\"]+)['\"]")
+UEFI_FIRMWARE_LOCATIONS = [
+    "/usr/share/qemu/ovmf-x86_64-ms-4m-code.bin",
+    "/usr/share/qemu/ovmf-x86_64-ms-code.bin",
+    "/usr/share/edk2.git/ovmf-x64/OVMF_CODE-pure-efi.fd",
+    "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+    "/usr/share/OVMF/OVMF_CODE.fd",
+]
+UEFI_FIRMWARE_LOCATIONS_NO_SECURE_BOOT = [
+    "/usr/share/qemu/ovmf-x86_64-4m-code.bin",
+    "/usr/share/qemu/ovmf-x86_64-ms-code.bin",
+]
 
 
 class SshVirtshError(BackendError):
@@ -39,6 +50,7 @@ class DomainXml:
         self.arch = str(p.get("arch", ""))
         self.firmware = str(p.get("firmware", "efi"))
         self.uefi = bool(p.get("uefi"))
+        self.loader = str(p.get("loader", ""))
         self.description = str(p.get("description", ""))
         raw_mem = p.get("memory")
         if not raw_mem:
@@ -95,12 +107,18 @@ class DomainXml:
             f"  <description>{self.description}</description>\n"
             f"  <memory unit='MiB'>{self.memory}</memory>\n"
             f"  <vcpu>{self.vcpu}</vcpu>\n"
-            f"  <os{os_attrs}><type{arch_attr}>{self.vmm_type}</type>{kernel}</os>\n"
+            f"  <os{os_attrs}><type{arch_attr}>{self.vmm_type}</type>{kernel}{self._loader_element()}</os>\n"
             f"  <features>{features}</features>\n"
             f"{on_reboot}"
             f"  <devices>\n    {devs}\n  </devices>\n"
             f"</domain>"
         )
+
+    def _loader_element(self) -> str:
+        """Return the UEFI loader element, or an empty string without one."""
+        if not self.loader:
+            return ""
+        return f"<loader>{self.loader}</loader>"
 
     def _features(self) -> list[str]:
         """Return the libvirt CPU features required for a clean guest shutdown."""
@@ -178,18 +196,41 @@ class SshVirtsh(Console):
             raise SshVirtshError(msg)
         return dict(self.ssh_credentials[dom])
 
+    def ovmf_locations(self) -> list[str]:
+        """Return the UEFI firmware candidates for the configured secure boot setting."""
+        if self.variables.get("UEFI_SECURE_BOOT", 1):
+            return UEFI_FIRMWARE_LOCATIONS
+        return UEFI_FIRMWARE_LOCATIONS_NO_SECURE_BOOT
+
+    def _uefi_loader(self) -> str:
+        """Return the first UEFI firmware file present on the hypervisor."""
+        for firmware in self.ovmf_locations():
+            if not self.run_cmd(f"test -e {firmware}"):
+                return firmware
+        hostname = self.variables.get("VIRSH_HOSTNAME", "")
+        msg = (
+            f"No UEFI firmware can be found on hypervisor '{hostname}'. "
+            "Please specify UEFI or install an appropriate package."
+        )
+        raise SshVirtshError(msg)
+
     def _init_xml(self) -> DomainXml:
         """Initialize domain XML configuration."""
         openqa_hostname = self.variables.get("OPENQA_HOSTNAME", "no-webui-set")
         scenario = self.variables.get("NAME", "0-no-scenario")
+        arch = str(self.variables.get("ARCH", ""))
+        loader = ""
+        if self.variables.get("UEFI") and arch == "x86_64" and self.vmm_family not in {"hyperv", "vmware"}:
+            loader = self._uefi_loader()
         xml_builder = DomainXml(
             self.name,
             {
                 "vmm_family": self.vmm_family,
                 "vmm_type": self.vmm_type,
-                "arch": str(self.variables.get("ARCH", "")),
+                "arch": arch,
                 "firmware": self.vmm_firmware,
                 "uefi": bool(self.variables.get("UEFI")),
+                "loader": loader,
                 "description": f"openQA WebUI: {openqa_hostname} ({self.instance}): {scenario}",
                 "memory": self.variables.get("QEMURAM"),
                 "vcpu": self.variables.get("QEMUCPUS"),
@@ -300,12 +341,23 @@ class SshVirtsh(Console):
         match = DOMAIN_ID_PATTERN.search(str(config))
         return match.group(1) if match else ""
 
+    @staticmethod
+    def _masked_xml(xml_data: str) -> str:
+        """Return domain XML with graphics passwords masked for logging."""
+        return re.sub(r"(passwd=')[^']*(')", r"\1[masked]\2", xml_data)
+
     def define_and_start(self, **kwargs: object) -> None:
         """Define the domain in libvirt, start it and remember its VM id."""
+        if self.vmm_family == "vmware":
+            msg = (
+                "VMware provisioning is not ported to the Python console; "
+                "refusing to define the domain on the wrong hypervisor"
+            )
+            raise SshVirtshError(msg)
         run_ssh = self._backend_method("run_ssh")
         xml_data = self.domain_xml_string()
         xml_file = f"/var/lib/libvirt/images/{self.name}.xml"
-        log.diag(f"Creating libvirt configuration file {xml_file}:\n{xml_data}")
+        log.diag(f"Creating libvirt configuration file {xml_file}:\n{self._masked_xml(xml_data)}")
         ssh, chan = run_ssh(f"cat > {xml_file}", keep_open=True, **self.get_ssh_credentials())
         if not chan.write(xml_data):
             ssh.die_with_error()
