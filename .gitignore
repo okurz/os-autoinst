@@ -1,5 +1,5 @@
 doc/backend_vars.md.newvars
-videoencoder
+/videoencoder
 debugviewer/debugviewer
 snd2png/snd2png
 __pycache__/
