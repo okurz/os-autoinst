@@ -15,6 +15,7 @@ from os_autoinst.backend.errors import BackendError
 TYPE_STRING_TIMEOUT = 60.0
 SOCKET_READ_BUFFER_SIZE = 4096
 LIBSSH2_ERROR_EAGAIN = -37
+MASKED_TEXT = "[masked]"
 
 ERR_TRYING_TO_USE_KEYS = (
     "Virtio terminal and svirt serial terminal do not support send_key. Use\n"
@@ -38,6 +39,13 @@ def parse_ssh_error(err: object) -> tuple[int, str]:
         desc = str(err[-1]) if len(err) > 1 else ""
         return int(code), desc
     return (int(err), "") if isinstance(err, int) else (0, str(err))
+
+
+def logged_type_string(nargs: dict[str, object]) -> dict[str, object]:
+    """Return type_string arguments safe for logging, masking secrets."""
+    if not nargs.get("secret"):
+        return nargs
+    return {**nargs, "text": MASKED_TEXT}
 
 
 class SerialScreen:
@@ -92,7 +100,7 @@ class SerialScreen:
 
     def type_string(self, nargs: dict[str, object]) -> None:
         """Write string to the write descriptor."""
-        log.diag(f"type_string: {nargs}")
+        log.diag(f"type_string: {logged_type_string(nargs)}")
         text = str(nargs.get("text", ""))
         terminate_with = nargs.get("terminate_with")
         if terminate_with == "ETX":
@@ -324,7 +332,7 @@ class SshScreen(SerialScreen):
 
     def type_string(self, nargs: dict[str, object]) -> None:
         """Send keystrokes or text over the SSH channel."""
-        log.diag(f"type_string: {nargs}")
+        log.diag(f"type_string: {logged_type_string(nargs)}")
         text = str(nargs.get("text", ""))
         terminate_with = nargs.get("terminate_with", "")
         if terminate_with == "ETX":

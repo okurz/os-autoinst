@@ -282,6 +282,23 @@ def test_ssh_screen_type_string_and_timeout(monkeypatch):
         screen.type_string({"text": "timeout test"})
 
 
+def test_type_string_masks_secret_text(capsys):
+    screen = SshScreen(ssh_connection=MockConnection(), ssh_channel=MockChannel())
+    screen.type_string({"text": "hunter2", "secret": 1})
+    logged = capsys.readouterr().err
+    assert "hunter2" not in logged
+    assert "[masked]" in logged
+
+    screen.type_string({"text": "visible"})
+    assert "visible" in capsys.readouterr().err
+
+    serial = SerialScreen(MockChannel())
+    serial.type_string({"text": "topsecret", "secret": 1})
+    logged = capsys.readouterr().err
+    assert "topsecret" not in logged
+    assert "[masked]" in logged
+
+
 def test_ssh_screen_write_errors():
     chan = MockChannel()
     write_attempts = [0]
