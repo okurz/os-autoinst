@@ -9,4 +9,5 @@ name = "os_autoinst_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+image_crate = { package = "image", version = "0.25.10", default-features = false, features = ["png", "pnm", "jpeg"] }
 libc = "0.2"

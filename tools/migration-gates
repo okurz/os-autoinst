@@ -187,10 +187,18 @@ package_gates() {
             perl_tests "t/26-video_stream.t t/47-snd2png.t t/14-debugging-tools.t" || return 1
             rust_gates
             ;;
-        s2a | s2b)
+        s2a)
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t t/73-tinycv-differential.t" || return 1
+            rust_gates
+            ;;
+        s2b)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/35-imgsearch.t t/73-tinycv-differential.t" || return 1
+            run rust-release cargo build --release --offline --manifest-path rust/Cargo.toml -p os-autoinst-core || return 1
+            python_coverage t t/84-python-core.py || return 1
             rust_gates
             ;;
         s3)

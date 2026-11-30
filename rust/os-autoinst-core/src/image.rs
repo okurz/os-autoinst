@@ -1,11 +1,74 @@
 // Copyright SUSE LLC
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Image storage and the operations that were plain pixel loops in the C++
-//! implementation. Anything that needed OpenCV beside a container copy lives in
-//! `delegate` until the OpenCV removal stage.
+//! Image storage, geometry types and the typed operations. Codecs live in
+//! `codec`, scaling in `scale` and needle search in `search`; all of them are
+//! pure Rust and no longer call into OpenCV.
 
 pub const CHANNELS: usize = 3;
+
+/// A rectangle in image coordinates. Dimensions are kept signed because the
+/// C++ search code compares hint rectangles against image dimensions before it
+/// knows whether they are valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+impl Rect {
+    pub const fn new(x: i64, y: i64, width: i64, height: i64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub const fn full(width: usize, height: usize) -> Rect {
+        Rect::new(0, 0, width as i64, height as i64)
+    }
+
+    pub fn area(self) -> i64 {
+        self.width * self.height
+    }
+
+    /// The smallest rectangle covering both, matching `cv::Rect::operator|=`.
+    pub fn union(self, other: Rect) -> Rect {
+        let x1 = self.x.min(other.x);
+        let y1 = self.y.min(other.y);
+        let x2 = (self.x + self.width).max(other.x + other.width);
+        let y2 = (self.y + self.height).max(other.y + other.height);
+        Rect::new(x1, y1, x2 - x1, y2 - y1)
+    }
+
+    /// True when `other` lies completely inside `self`.
+    pub fn contains(self, other: Rect) -> bool {
+        other.x >= self.x
+            && other.y >= self.y
+            && other.x + other.width <= self.x + self.width
+            && other.y + other.height <= self.y + self.height
+    }
+}
+
+/// Result of a successful needle search.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Match {
+    pub x: i64,
+    pub y: i64,
+    pub similarity: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchError {
+    /// One of the images has no pixels; the C++ code threw and the shim swallowed it.
+    EmptyImages,
+    /// The hint rectangle does not fit the scene or leaves no template position.
+    OutOfRange,
+}
 
 #[repr(C)]
 pub struct Image {
@@ -13,6 +76,10 @@ pub struct Image {
     pub height: usize,
     /// BGR, tightly packed, row major: the layout callers and `tinycv.xs` see.
     pub bgr: Vec<u8>,
+    /// Grayscale copy produced by the last search, as `Image::prep` caches it.
+    pub preped: Option<Vec<u8>>,
+    /// Union of the ROIs blurred so far, as `Image::prep` caches it.
+    pub prep_roi: Option<Rect>,
 }
 
 impl Image {
@@ -21,6 +88,8 @@ impl Image {
             width,
             height,
             bgr: vec![0; width * height * CHANNELS],
+            preped: None,
+            prep_roi: None,
         }
     }
 
@@ -30,7 +99,13 @@ impl Image {
             width * height * CHANNELS,
             "raw buffer does not match the image size"
         );
-        Image { width, height, bgr }
+        Image {
+            width,
+            height,
+            bgr,
+            preped: None,
+            prep_roi: None,
+        }
     }
 
     pub fn pixels(&self) -> usize {
@@ -254,6 +329,38 @@ pub const VERY_DIFF: f64 = 0.0;
 pub const VERY_SIM: f64 = 1000000.0;
 
 impl Image {
+    /// Decode a PNG, PPM or JPEG file into a BGR raster.
+    pub fn read(path: impl AsRef<std::path::Path>) -> Option<Image> {
+        crate::codec::read(path.as_ref())
+    }
+
+    /// Encode to PNG or PPM, chosen by the file extension.
+    pub fn write(&self, path: impl AsRef<std::path::Path>) -> bool {
+        crate::codec::write(self, path.as_ref())
+    }
+
+    /// Bilinear downscale, grey padding for growth, or a copy when unchanged.
+    pub fn scale(&self, width: usize, height: usize) -> Image {
+        crate::scale::scale(self, width, height)
+    }
+
+    /// Find `needle` in the region described by `roi` plus `margin`.
+    pub fn search(
+        &mut self,
+        needle: &mut Image,
+        roi: Rect,
+        margin: i64,
+    ) -> Result<Match, SearchError> {
+        crate::search::search(self, needle, roi, margin)
+    }
+
+    /// Refresh the cached greyscale copy and blur the union of all requested ROIs.
+    pub fn prep(&mut self, roi: Rect) {
+        crate::search::prep(self, roi);
+    }
+}
+
+impl Image {
     /// Peak signal-to-noise ratio as `getPSNR` computes it: the squared error
     /// sum is exact in `f64` for 8 bit channels, so this reproduces the C++
     /// result bit for bit regardless of the summation order.
@@ -272,5 +379,26 @@ impl Image {
         let noise = squared_error.sqrt();
         let signal = 255.0 * 255.0 * 3.0 * self.pixels() as f64;
         10.0 * (signal / (noise * noise)).log10()
+    }
+}
+
+#[cfg(test)]
+mod rect_tests {
+    use super::*;
+
+    #[test]
+    fn union_full_area_and_containment() {
+        let outer = Rect::new(1, 2, 10, 10);
+        assert!(outer.contains(Rect::new(2, 3, 5, 5)));
+        assert!(!outer.contains(Rect::new(0, 3, 5, 5)));
+        assert!(!outer.contains(Rect::new(2, 1, 5, 5)));
+        assert!(!outer.contains(Rect::new(2, 3, 20, 5)));
+        assert!(!outer.contains(Rect::new(2, 3, 5, 20)));
+        assert_eq!(
+            Rect::new(0, 0, 0, 0).union(Rect::new(2, 3, 4, 5)),
+            Rect::new(0, 0, 6, 8)
+        );
+        assert_eq!(Rect::full(4, 5), Rect::new(0, 0, 4, 5));
+        assert_eq!(Rect::new(1, 2, 3, 4).area(), 12);
     }
 }

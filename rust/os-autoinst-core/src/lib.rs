@@ -5,21 +5,23 @@
 //! The tinycv C ABI (`ppmclibs/tinycv.h`) implemented in Rust.
 //!
 //! The exported names are Itanium-mangled so the unmodified `tinycv.xs` links
-//! against this library exactly as it links against the C++ implementation.
-//! Functions that still need OpenCV are thin adapters in `delegate`.
+//! against this library exactly as it links against the C++ implementation. Every
+//! operation is implemented here; the C ABI only marshals.
 
 use libc::{c_char, c_double, c_float, c_int, c_long, c_uchar, c_uint, size_t};
 use std::cell::RefCell;
 
 pub mod ast2100;
+pub mod codec;
 #[cfg(test)]
 pub mod corpus;
-pub mod delegate;
 pub mod image;
 pub mod legacy;
+pub mod scale;
+pub mod search;
 pub mod vnc;
 
-pub use image::Image;
+pub use image::{Image, Match, Rect, SearchError};
 pub use vnc::VncInfo;
 
 /// `std::vector<T>` as laid out by libstdc++.
@@ -135,17 +137,24 @@ pub unsafe extern "C" fn image_yres(image: *mut Image) -> c_long {
     (*image).height as c_long
 }
 
-// ---- I/O (still OpenCV: JPEG and the exact PNG encoder) ---------------------
+// ---- I/O (PNG, PPM and JPEG through the `image` crate) ---------------------
+
+unsafe fn path_from_c(filename: *const c_char) -> &'static std::path::Path {
+    use std::os::unix::ffi::OsStrExt;
+    std::path::Path::new(std::ffi::OsStr::from_bytes(
+        std::ffi::CStr::from_ptr(filename).to_bytes(),
+    ))
+}
 
 #[export_name = "_Z10image_readPKc"]
 pub unsafe extern "C" fn image_read(filename: *const c_char) -> *mut Image {
-    let path = std::ffi::CStr::from_ptr(filename);
-    delegate::read(path).map_or(std::ptr::null_mut(), |image| Box::into_raw(Box::new(image)))
+    Image::read(path_from_c(filename))
+        .map_or(std::ptr::null_mut(), |image| Box::into_raw(Box::new(image)))
 }
 
 #[export_name = "_Z11image_writePK5ImagePKc"]
 pub unsafe extern "C" fn image_write(image: *const Image, filename: *const c_char) -> bool {
-    delegate::write(&*image, std::ffi::CStr::from_ptr(filename))
+    (*image).write(path_from_c(filename))
 }
 
 #[export_name = "_Z9image_ppmP5Image"]
@@ -161,7 +170,7 @@ pub unsafe extern "C" fn image_from_ppm(data: *const c_uchar, len: size_t) -> *m
     Box::into_raw(Box::new(image))
 }
 
-// ---- search, scaling, similarity (still OpenCV) ----------------------------
+// ---- search and scaling ----------------------------------------------------
 
 #[export_name = "_Z12image_searchP5ImageS0_lllllRd"]
 pub unsafe extern "C" fn image_search(
@@ -174,14 +183,27 @@ pub unsafe extern "C" fn image_search(
     margin: c_long,
     similarity: &mut c_double,
 ) -> CppVector<c_int> {
-    let (found, sim) = delegate::search(&*scene, &*needle, x, y, width, height, margin);
-    *similarity = sim;
-    CppVector::from_slice(&found)
+    match (*scene).search(&mut *needle, Rect::new(x, y, width, height), margin) {
+        Ok(found) => {
+            *similarity = found.similarity;
+            CppVector::from_slice(&[found.x as c_int, found.y as c_int])
+        }
+        Err(SearchError::OutOfRange) => {
+            *similarity = 0.0;
+            CppVector::from_slice(&[0, 0])
+        }
+        Err(SearchError::EmptyImages) => {
+            *similarity = 0.0;
+            CppVector::from_slice(&[])
+        }
+    }
 }
 
 #[export_name = "_Z11image_scaleP5Imageii"]
 pub unsafe extern "C" fn image_scale(image: *mut Image, width: c_int, height: c_int) -> *mut Image {
-    Box::into_raw(Box::new(delegate::scale(&*image, width, height)))
+    Box::into_raw(Box::new(
+        (*image).scale(width.max(0) as usize, height.max(0) as usize),
+    ))
 }
 
 #[export_name = "_Z16image_similarityP5ImageS0_"]

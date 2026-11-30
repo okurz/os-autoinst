@@ -105,6 +105,65 @@ fn drop_pair(legacy: *mut LegacyImage, rust: *mut Image) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn compare_search(
+    legacy_scene: *mut LegacyImage,
+    legacy_needle: *mut LegacyImage,
+    rust_scene: *mut Image,
+    rust_needle: *mut Image,
+    x: c_long,
+    y: c_long,
+    width: c_long,
+    height: c_long,
+    margin: c_long,
+    input: &str,
+) {
+    unsafe {
+        let mut legacy_similarity: c_double = 0.0;
+        let (mut legacy_x, mut legacy_y, mut legacy_count) = (0 as c_int, 0 as c_int, 0 as size_t);
+        legacy_image_search(
+            legacy_scene,
+            legacy_needle,
+            x,
+            y,
+            width,
+            height,
+            margin,
+            &mut legacy_similarity,
+            &mut legacy_x,
+            &mut legacy_y,
+            &mut legacy_count,
+        );
+        let mut rust_similarity: c_double = 0.0;
+        let found = crate::image_search(
+            rust_scene,
+            rust_needle,
+            x,
+            y,
+            width,
+            height,
+            margin,
+            &mut rust_similarity,
+        );
+        let found = if found.start.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(found.start, found.finish.offset_from(found.start) as usize)
+        };
+        expect_equal(
+            "image_search",
+            input,
+            (legacy_count, legacy_x, legacy_y, legacy_similarity),
+            (
+                found.len(),
+                *found.first().unwrap_or(&0),
+                *found.get(1).unwrap_or(&0),
+                rust_similarity,
+            ),
+        );
+    }
+}
+
 fn new_pair(width: c_long, height: c_long) -> (*mut LegacyImage, *mut Image) {
     unsafe {
         (
@@ -376,9 +435,21 @@ pub fn run_differential_corpus() {
     drop_pair(legacy, rust);
 
     // ---- scale ------------------------------------------------------------
-    for (width, height, target_width, target_height) in
-        [(60, 60, 30, 30), (30, 30, 60, 60), (40, 40, 40, 40)]
-    {
+    for (width, height, target_width, target_height) in [
+        (60, 60, 30, 30),
+        (64, 64, 16, 16),
+        (60, 60, 37, 29),
+        (100, 80, 33, 21),
+        (37, 29, 18, 14),
+        (3, 5, 2, 2),
+        (30, 30, 60, 60),
+        (60, 30, 30, 60),
+        (30, 60, 45, 30),
+        (5, 5, 10, 5),
+        (40, 40, 40, 40),
+        (1, 1, 1, 1),
+        (1, 1, 2, 2),
+    ] {
         let input = format!("{width}x{height}->{target_width}x{target_height}");
         checks += 1;
         let (legacy_scene, rust_scene) = pair(width, height, &gradient(width, height));
@@ -449,7 +520,11 @@ pub fn run_differential_corpus() {
         "t/data/bootmenu.test.png",
         "t/data/xterm-started-20141204.png",
         "t/imgsearch/kde-logo.png",
-        "t/data/frame1.jpeg",
+        "t/data/login_sddm.ref.perfect.png",
+        "t/data/console.test.png",
+        "t/data/frame1.png",
+        "t/data/frame1.ppm",
+        "t/imgsearch/gnome-logo-distorted.png",
     ] {
         checks += 1;
         Path::new(&repo_path(path)).metadata().unwrap();
@@ -472,10 +547,15 @@ pub fn run_differential_corpus() {
     );
 
     // ---- image_write round trip -------------------------------------------
-    for path in ["t/data/bootmenu.test.png", "t/imgsearch/kde-logo.png"] {
+    for (path, extension) in [
+        ("t/data/bootmenu.test.png", "png"),
+        ("t/imgsearch/kde-logo.png", "png"),
+        ("t/data/frame1.ppm", "ppm"),
+    ] {
         checks += 1;
         let c_path = CString::new(repo_path(path)).unwrap();
-        let c_out = CString::new("/tmp/tinycv-differential-write.png").unwrap();
+        let output = format!("/tmp/opencode/tinycv-differential-write.{extension}");
+        let c_out = CString::new(output).unwrap();
         unsafe {
             let legacy_file = legacy_image_read(c_path.as_ptr());
             let rust_file = crate::image_read(c_path.as_ptr());
@@ -485,14 +565,22 @@ pub fn run_differential_corpus() {
                 legacy_image_write(legacy_file, c_out.as_ptr()),
                 crate::image_write(rust_file, c_out.as_ptr()),
             );
-            let written = crate::image_read(c_out.as_ptr());
+            let legacy_written = legacy_image_read(c_out.as_ptr());
+            let rust_written = crate::image_read(c_out.as_ptr());
+            expect_equal(
+                "image_write",
+                &format!("{path}_legacy_roundtrip"),
+                legacy_image(legacy_file),
+                legacy_image(legacy_written),
+            );
             compare_image(
                 "image_write",
-                &format!("{path}_roundtrip"),
-                legacy_file,
-                written,
+                &format!("{path}_rust_roundtrip"),
+                legacy_written,
+                rust_written,
             );
-            crate::image_destroy(written);
+            crate::image_destroy(rust_written);
+            legacy_image_destroy(legacy_written);
             legacy_image_destroy(legacy_file);
             crate::image_destroy(rust_file);
             libc::unlink(c_out.as_ptr());
@@ -504,32 +592,20 @@ pub fn run_differential_corpus() {
     let scene_path = CString::new(repo_path("t/data/bootmenu.test.png")).unwrap();
     let needle_path = CString::new(repo_path("t/imgsearch/kde-logo.png")).unwrap();
     unsafe {
-        for (x, y, width, height, margin) in
-            [(0, 0, 50, 50, 10), (10, 10, 20, 20, 0), (0, 0, 63, 64, 40)]
-        {
+        for (x, y, width, height, margin) in [
+            (0, 0, 50, 50, 10),
+            (10, 10, 20, 20, 0),
+            (0, 0, 63, 64, 40),
+            (5, 7, 10, 12, 20),
+        ] {
             let input = format!("{x},{y},{width},{height} margin {margin}");
             let legacy_scene = legacy_image_read(scene_path.as_ptr());
             let legacy_needle = legacy_image_read(needle_path.as_ptr());
             let rust_scene = crate::image_read(scene_path.as_ptr());
             let rust_needle = crate::image_read(needle_path.as_ptr());
-            let mut legacy_similarity: c_double = 0.0;
-            let (mut legacy_x, mut legacy_y, mut legacy_count) =
-                (0 as c_int, 0 as c_int, 0 as size_t);
-            legacy_image_search(
+            compare_search(
                 legacy_scene,
                 legacy_needle,
-                x,
-                y,
-                width,
-                height,
-                margin,
-                &mut legacy_similarity,
-                &mut legacy_x,
-                &mut legacy_y,
-                &mut legacy_count,
-            );
-            let mut rust_similarity: c_double = 0.0;
-            let found = crate::image_search(
                 rust_scene,
                 rust_needle,
                 x,
@@ -537,28 +613,196 @@ pub fn run_differential_corpus() {
                 width,
                 height,
                 margin,
-                &mut rust_similarity,
-            );
-            let found = std::slice::from_raw_parts(
-                found.start,
-                found.finish.offset_from(found.start) as usize,
-            );
-            expect_equal(
-                "image_search",
                 &input,
-                (legacy_count, legacy_x, legacy_y, legacy_similarity),
-                (
-                    found.len(),
-                    *found.first().unwrap_or(&0),
-                    *found.get(1).unwrap_or(&0),
-                    rust_similarity,
-                ),
             );
             legacy_image_destroy(legacy_scene);
             legacy_image_destroy(legacy_needle);
             crate::image_destroy(rust_scene);
             crate::image_destroy(rust_needle);
         }
+    }
+
+    // ---- image_search on synthetic scenes ---------------------------------
+    let (scene_width, scene_height) = (96, 72);
+    let (patch_x, patch_y, patch_width, patch_height) = (20, 15, 16, 12);
+    let scene_pixels = gradient(scene_width, scene_height);
+
+    checks += 1;
+    {
+        let (legacy_scene, rust_scene) = pair(scene_width, scene_height, &scene_pixels);
+        let (legacy_needle, rust_needle) = pair(scene_width, scene_height, &scene_pixels);
+        for margin in [0, 10, 60] {
+            compare_search(
+                legacy_scene,
+                legacy_needle,
+                rust_scene,
+                rust_needle,
+                patch_x,
+                patch_y,
+                patch_width,
+                patch_height,
+                margin,
+                &format!("full_scene_needle_margin_{margin}"),
+            );
+        }
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
+    }
+
+    let mut patch_pixels = Vec::with_capacity((patch_width * patch_height * 3) as usize);
+    for row in 0..patch_height {
+        let start = ((patch_y + row) * scene_width + patch_x) * 3;
+        patch_pixels
+            .extend_from_slice(&scene_pixels[start as usize..(start + patch_width * 3) as usize]);
+    }
+
+    checks += 1;
+    {
+        let (legacy_scene, rust_scene) = pair(scene_width, scene_height, &scene_pixels);
+        let (legacy_needle, rust_needle) = pair(patch_width, patch_height, &patch_pixels);
+        for margin in [0, 30, 60, -5] {
+            compare_search(
+                legacy_scene,
+                legacy_needle,
+                rust_scene,
+                rust_needle,
+                0,
+                0,
+                patch_width,
+                patch_height,
+                margin,
+                &format!("cropped_needle_margin_{margin}"),
+            );
+        }
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
+    }
+
+    checks += 1;
+    {
+        let mut near_pixels = patch_pixels.clone();
+        near_pixels[0] = near_pixels[0].wrapping_add(1);
+        let (legacy_scene, rust_scene) = pair(scene_width, scene_height, &scene_pixels);
+        let (legacy_needle, rust_needle) = pair(patch_width, patch_height, &near_pixels);
+        compare_search(
+            legacy_scene,
+            legacy_needle,
+            rust_scene,
+            rust_needle,
+            0,
+            0,
+            patch_width,
+            patch_height,
+            60,
+            "near_patch",
+        );
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
+    }
+
+    checks += 1;
+    {
+        let mut flat_scene = vec![80u8; (scene_width * scene_height * 3) as usize];
+        for row in 20..28 {
+            for col in 30..38 {
+                let start = ((row * scene_width + col) * 3) as usize;
+                flat_scene[start..start + 3].fill(77);
+            }
+        }
+        let flat_needle = vec![77u8; 8 * 8 * 3];
+        let (legacy_scene, rust_scene) = pair(scene_width, scene_height, &flat_scene);
+        let (legacy_needle, rust_needle) = pair(8, 8, &flat_needle);
+        compare_search(
+            legacy_scene,
+            legacy_needle,
+            rust_scene,
+            rust_needle,
+            0,
+            0,
+            8,
+            8,
+            60,
+            "flat_patch",
+        );
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
+    }
+
+    checks += 1;
+    {
+        let (legacy_scene, rust_scene) = pair(1, 1, &[1, 2, 3]);
+        let (legacy_needle, rust_needle) = pair(1, 1, &[1, 2, 3]);
+        compare_search(
+            legacy_scene,
+            legacy_needle,
+            rust_scene,
+            rust_needle,
+            0,
+            0,
+            1,
+            1,
+            0,
+            "single_pixel",
+        );
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
+    }
+
+    checks += 1;
+    {
+        let (legacy_scene, rust_scene) = pair(scene_width, scene_height, &scene_pixels);
+        let (legacy_needle, rust_needle) = pair(patch_width, patch_height, &patch_pixels);
+        for (x, y, width, height) in [
+            (-1, 0, patch_width, patch_height),
+            (0, -1, patch_width, patch_height),
+            (0, 0, scene_width + 1, patch_height),
+            (0, scene_height, patch_width, patch_height),
+        ] {
+            compare_search(
+                legacy_scene,
+                legacy_needle,
+                rust_scene,
+                rust_needle,
+                x,
+                y,
+                width,
+                height,
+                10,
+                &format!("out_of_range_{x}_{y}_{width}_{height}"),
+            );
+        }
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
+    }
+
+    checks += 1;
+    for (scene_width, scene_height, needle_width, needle_height) in [
+        (0, 0, 4, 4),
+        (0, 4, 4, 4),
+        (4, 0, 4, 4),
+        (4, 4, 0, 4),
+        (4, 4, 4, 0),
+    ] {
+        let (legacy_scene, rust_scene) = new_pair(scene_width, scene_height);
+        let (legacy_needle, rust_needle) = pair(
+            needle_width,
+            needle_height,
+            &gradient(needle_width, needle_height),
+        );
+        compare_search(
+            legacy_scene,
+            legacy_needle,
+            rust_scene,
+            rust_needle,
+            0,
+            0,
+            1,
+            1,
+            0,
+            &format!("empty_{scene_width}x{scene_height}_{needle_width}x{needle_height}"),
+        );
+        drop_pair(legacy_scene, rust_scene);
+        drop_pair(legacy_needle, rust_needle);
     }
 
     // ---- VNC colour map ---------------------------------------------------

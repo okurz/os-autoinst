@@ -1,8 +1,7 @@
 // Copyright SUSE LLC
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The C API of the C++ implementation, used by the differential corpus and by
-//! the operations that still delegate to OpenCV.
+//! The C API of the C++ implementation, used only by the differential corpus.
 
 use libc::{c_char, c_double, c_float, c_int, c_long, c_uchar, c_uint, size_t};
 
