@@ -18,6 +18,7 @@ use Mojo::IOLoop::ReadWriteProcess ();
 use Mojo::IOLoop::ReadWriteProcess::Session 'session';
 use myjsonrpc;
 use log qw(diag fctinfo);
+use backend::python_driver_child;
 
 sub _collect_orphan ($session, $p, @) {
     fctinfo 'Driver backend collected unknown process with pid ' . $p->pid . ' and exit status: ' . $p->exit_status;
@@ -44,9 +45,29 @@ sub _clear_cloexec ($fh) {
     fcntl $fh, F_SETFD, $flags & ~FD_CLOEXEC;
 }
 
+# The child process is a fork the framework replaces by exec, so a test calls this body
+# directly with the exec mocked to keep it measurable.
+sub _exec_python ($self, $process) {
+    $0 = "$0: backend";
+    open STDOUT, '>&', $self->{stdout_parent};
+    open STDERR, '>&', $self->{stderr_parent};
+    # Duplicate without close-on-exec so the Python replacement keeps the pipes.
+    open my $cmd_in, '<&=', fileno $process->channel_in or die "dup command pipe: $!";
+    open my $rsp_out, '>&=', fileno $process->channel_out or die "dup response pipe: $!";
+    _clear_cloexec($cmd_in);
+    _clear_cloexec($rsp_out);
+    $ENV{OS_AUTOINST_BACKEND_CMDPIPE} = fileno $cmd_in;
+    $ENV{OS_AUTOINST_BACKEND_RSPPIPE} = fileno $rsp_out;
+    my $pythonpath = "$bmwqemu::topdir/python";
+    $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
+    backend::python_driver_child::exec_python(_python_code());
+}
+
 sub start ($self) {
     open my $STDOUTPARENT, '>&', *STDOUT;
     open my $STDERRPARENT, '>&', *STDERR;
+    $self->{stdout_parent} = $STDOUTPARENT;
+    $self->{stderr_parent} = $STDERRPARENT;
 
     my $backend_process = Mojo::IOLoop::ReadWriteProcess::process(
         sleeptime_during_kill => .1,
@@ -56,21 +77,7 @@ sub start ($self) {
         blocking_stop => 1,
         separate_err => 0,
         subreaper => 1,
-        code => sub ($process) {
-            $0 = "$0: backend";
-            open STDOUT, '>&', $STDOUTPARENT;
-            open STDERR, '>&', $STDERRPARENT;
-            # Duplicate without close-on-exec so the Python replacement keeps the pipes.
-            open my $cmd_in, '<&=', fileno $process->channel_in or die "dup command pipe: $!";
-            open my $rsp_out, '>&=', fileno $process->channel_out or die "dup response pipe: $!";
-            _clear_cloexec($cmd_in);
-            _clear_cloexec($rsp_out);
-            $ENV{OS_AUTOINST_BACKEND_CMDPIPE} = fileno $cmd_in;
-            $ENV{OS_AUTOINST_BACKEND_RSPPIPE} = fileno $rsp_out;
-            my $pythonpath = "$bmwqemu::topdir/python";
-            $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
-            exec 'python3', '-c', _python_code();
-        });
+        code => backend::python_driver_child::code($self));
 
     $backend_process->on(collected => sub { diag('backend process exited: ' . shift->exit_status) });
     $backend_process->start;

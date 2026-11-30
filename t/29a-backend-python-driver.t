@@ -12,10 +12,15 @@ use lib "$Bin/..";
 use lib "$Bin/../external/os-autoinst-common/lib";
 use OpenQA::Test::TimeLimit '20';
 use Test::MockModule;
-use Test::Output qw(combined_from);
+use Test::MockObject;
+use Test::Output qw(combined_from stderr_from);
 use Test::Warnings qw(:all :report_warnings);
 use Cwd qw(abs_path);
 use bmwqemu;
+
+# The driver's child process re-execs python, which discards the child's coverage and would
+# leave the pipe duplication untested. The override lets one subtest stop the child right
+# before the exec, while the others run a stub that answers over the real pipes.
 use backend::python_driver;
 use OpenQA::Isotovideo::Backend;
 
@@ -23,6 +28,23 @@ my $dir = tempdir("$FindBin::Script-XXXX", TMPDIR => 1);
 chdir $dir;
 my $cleanup = scope_guard sub { chdir $Bin; undef $dir };
 $bmwqemu::topdir = abs_path("$Bin/..");
+
+sub python_stub_code () {
+    return <<'PYTHON';
+import os
+from os_autoinst import ipc
+command_pipe = int(os.environ["OS_AUTOINST_BACKEND_CMDPIPE"])
+response_pipe = int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"])
+try:
+    while True:
+        command = ipc.read_json(command_pipe)
+        if command is None:
+            break
+        ipc.send_json(response_pipe, {"rsp": 1, "json_cmd_token": command.get("json_cmd_token")})
+except (OSError, ConnectionError):
+    pass
+PYTHON
+}
 
 subtest 'the implementation comes from the frozen registry variable' => sub {
     is OpenQA::Isotovideo::Backend::backend_implementation({}, {}), 'legacy', 'defaults to legacy';
@@ -42,36 +64,78 @@ subtest 'the old variable name still selects python and warns' => sub {
     like $output, qr/OS_AUTOINST_PYTHON_BACKEND is deprecated/, 'the deprecation is logged';
 };
 
-subtest 'the python implementation spawns the framework and writes the artifacts' => sub {
-    my $stub = <<'PYTHON';
-import os
-from os_autoinst import ipc
-command_pipe = int(os.environ["OS_AUTOINST_BACKEND_CMDPIPE"])
-response_pipe = int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"])
-try:
-    while True:
-        command = ipc.read_json(command_pipe)
-        if command is None:
-            break
-        ipc.send_json(response_pipe, {"rsp": 1, "json_cmd_token": command.get("json_cmd_token")})
-except (OSError, ConnectionError):
-    pass
-PYTHON
+subtest 'the spawn code loads the python framework from vars.json' => sub {
+    like backend::python_driver::_python_code(), qr/vars\.load_vars\("vars\.json"\).+Backend\(vars\.to_dict\(\)\)\.run/, 'spawn code';
+    like python_stub_code(), qr/ipc\.read_json/, 'the stub answers over the framework pipes';
+};
+
+subtest 'collected orphans are reported with their exit status' => sub {
+    my $process = Test::MockObject->new->set_always(pid => 4242)->set_always(exit_status => 7);
+    my $output = combined_from { backend::python_driver::_collect_orphan(undef, $process) };
+    like $output, qr/collected unknown process with pid 4242 .* exit status: 7/, 'orphan reported';
+};
+
+# The child body runs in a forked process that the framework replaces by exec, so its
+# coverage never reaches the database. Calling the body in this process with the exec helper
+# mocked executes the same lines; the real spawn below proves they work.
+subtest 'the child prepares the pipes and hands over to python' => sub {
+    my $executed;
     my $mock = Test::MockModule->new('backend::python_driver');
-    $mock->redefine(_python_code => sub { $stub });
+    $mock->redefine(_python_code => sub { 'the python program' });
+    my $child = Test::MockModule->new('backend::python_driver_child');
+    $child->redefine(exec_python => sub { $executed = shift });
+    my $driver;
+    combined_from { $driver = backend::python_driver->new('null') };
+    ok $driver, 'the driver is created';
+    local $0 = $0;
+    local $ENV{PERL5LIB};
+    combined_from { $driver->_exec_python($driver->process) };
+    is $executed, 'the python program', 'the python program is executed';
+    ok $ENV{OS_AUTOINST_BACKEND_CMDPIPE}, 'the command pipe was exported';
+    ok $ENV{PYTHONPATH}, 'the python path was extended';
+    combined_from { $driver->stop };
+};
+
+subtest 'the python implementation spawns the framework and writes the artifacts' => sub {
     local $ENV{OS_AUTOINST_IMPL_BACKEND} = 'python';
     local $ENV{OS_AUTOINST_PYTHON_BACKEND};
     local $bmwqemu::vars{BACKEND} = 'null';
+    my $mock = Test::MockModule->new('backend::python_driver');
+    $mock->redefine(_python_code => \&python_stub_code);
 
-    my $isotovideo;
-    combined_from { $isotovideo = OpenQA::Isotovideo::Backend->new };
-    ok $isotovideo, 'the backend wrapper is created';
+    combined_from { OpenQA::Isotovideo::Backend->new };
     is path('os-autoinst.pid')->slurp, "$$", 'the pid file names this process';
     like path('backend.run')->slurp, qr/"backend"\s*:\s*"null"/, 'backend.run names the backend';
-    ok $isotovideo->process->is_running, 'the python framework process is running';
+};
 
-    combined_from { $isotovideo->stop };
-    ok !$isotovideo->process->is_running, 'stopping terminates the python framework process';
+subtest 'the driver keeps the pipe contract and stops the framework' => sub {
+    my $mock = Test::MockModule->new('backend::python_driver');
+    $mock->redefine(_python_code => \&python_stub_code);
+
+    my $driver;
+    combined_from { $driver = backend::python_driver->new('null') };
+    ok $driver, 'the driver is created';
+    isa_ok $driver->process, 'Mojo::IOLoop::ReadWriteProcess', 'the framework process is exposed';
+    ok $driver->process->is_running, 'the python framework process is running';
+
+    my $assets = Test::MockObject->new->set_always(do_extract_assets => 1);
+    $driver->{backend} = $assets;
+    ok $driver->extract_assets('foo'), 'extract_assets is forwarded to the framework';
+    ok $assets->called('do_extract_assets'), 'the framework method is called';
+
+    combined_from { $driver->mouse_hide(3) };
+    combined_from { ok $driver->start_vm, 'start_vm answers' };
+    like path('backend.run')->slurp, qr/"backend"\s*:\s*"null"/, 'backend.run names the backend';
+
+    combined_from { $driver->stop };
+    ok !$driver->process->is_running, 'stopping terminates the python framework process';
+    ok !-e 'backend.run', 'stopping removes backend.run';
+    combined_from { $driver->stop };
+};
+
+subtest 'sending to a driver without a process fails loudly' => sub {
+    my $bare = bless {backend_process => Mojo::IOLoop::ReadWriteProcess->new}, 'backend::python_driver';
+    throws_ok { $bare->_send_json({cmd => 'start_vm'}) } qr/no backend running/, 'send without a channel croaks';
 };
 
 done_testing;
