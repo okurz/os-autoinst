@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from os_autoinst import needle, vars
+from os_autoinst import core, needle, vars
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +32,7 @@ def test_needle_uninitialized() -> None:
         needle.Needle("foo.json")
 
 
-def test_needle_init_and_paths(tmp_path: Path) -> None:
+def test_needle_init_and_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     abs_nonexistent = tmp_path / "nonexistent_abs"
     with pytest.raises(RuntimeError, match="Can't init needles from"):
         needle.init(str(abs_nonexistent))
@@ -70,6 +70,8 @@ def test_needle_init_and_paths(tmp_path: Path) -> None:
     assert cleaned
     assert needle.needles_dir() == str(needles_folder)
     assert "test_init" in needle.needles
+    assert vars.get_var("NEEDLES_GIT_URL") == "UNKNOWN (no .git found)"
+    assert vars.get_var("NEEDLES_GIT_HASH") == "UNKNOWN"
 
     needle.cleanuphandler = None
     vars.set_var("NEEDLES_DIR", str(needles_folder))
@@ -77,6 +79,44 @@ def test_needle_init_and_paths(tmp_path: Path) -> None:
 
     needle.set_needles_dir(tmp_path)
     assert needle.needles_dir() == str(tmp_path)
+
+
+def test_checkout_git_refspec_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    needles_folder = tmp_path / "needles"
+    needles_folder.mkdir()
+    assert needle.checkout_git_refspec(tmp_path / "absent") == (None, None)
+
+    vars.set_var("NEEDLES_GIT_REFSPEC", "bad_ref")
+    with pytest.raises(RuntimeError, match="Failed to check out 'bad_ref'"):
+        needle.checkout_git_refspec(needles_folder)
+
+    vars.set_var("NEEDLES_GIT_REFSPEC", "good_ref")
+    monkeypatch.setattr(needle.osutils, "run", lambda *args: (0, "output\n"))
+    needle.checkout_git_refspec(needles_folder)
+    vars.set_var("NEEDLES_GIT_REFSPEC", None)
+
+    def fake_git_run(*args: object) -> tuple[int, str]:
+        if "remote" in args and "get-url" in args:
+            return 0, "https://example.com/needles.git\n"
+        if "remote" in args:
+            return 0, "origin\n"
+        if "rev-parse" in args:
+            return 0, "deadbeef1234\n"
+        return 0, ""
+
+    monkeypatch.setattr(needle.osutils, "run", fake_git_run)
+    url, ghash = needle.checkout_git_refspec(Path(".git").resolve().parent)
+    assert url == "https://example.com/needles.git"
+    assert ghash == "deadbeef1234"
+
+    def fake_git_run_no_origin(*args: object) -> tuple[int, str]:
+        if "remote" in args:
+            return 0, "other_remote\n"
+        return 0, "abc\n"
+
+    monkeypatch.setattr(needle.osutils, "run", fake_git_run_no_origin)
+    url_no_orig, _ = needle.checkout_git_refspec(Path(".git").resolve().parent)
+    assert "origin remote not found" in str(url_no_orig)
 
 
 def test_needle_construction_errors(tmp_path: Path) -> None:
@@ -199,21 +239,29 @@ def test_needle_lifecycle_and_methods(tmp_path: Path) -> None:
     assert n.get_property_value("prop2") == "val2"
     assert n.get_property_value("unknown") is None
 
-    n_workaround = needle.Needle({
-        "name": "distri-poo12345-test",
-        "file": "test_needle.json",
-        "area": [{"type": "match"}],
-        "png": "test_needle.png",
-    })
+    # Workaround needle: verify file basename wins over json name
+    poo_json = tmp_path / "distri-poo12345-test.json"
+    poo_png = tmp_path / "distri-poo12345-test.png"
+    poo_png.write_bytes(b"\x89PNG\r\n\x1a\n")
+    poo_json.write_text(
+        json.dumps({"name": "ignored_json_name", "area": [{"type": "match"}]}),
+        encoding="utf-8",
+    )
+    n_workaround = needle.Needle(str(poo_json))
     assert n_workaround is not None
+    assert n_workaround.name == "distri-poo12345-test"
     assert n_workaround.get_property_value("workaround") == "poo#12345"
 
-    n_noworkaround = needle.Needle({
-        "name": "distri-plain-test",
-        "file": "test_needle.json",
+    n_dict = needle.Needle({
+        "name": "ignored_in_dict",
+        "file": "distri-poo12345-test.json",
         "area": [{"type": "match"}],
-        "png": "test_needle.png",
+        "png": "distri-poo12345-test.png",
     })
+    assert n_dict is not None
+    assert n_dict.name == "distri-poo12345-test"
+
+    n_noworkaround = needle.Needle(str(json_file))
     assert n_noworkaround is not None
     assert n_noworkaround.get_property_value("workaround") is None
 
@@ -246,6 +294,8 @@ def test_needle_lifecycle_and_methods(tmp_path: Path) -> None:
     assert "shared_tag" in needle.tags
     n_share2.unregister("reason2")
     assert "shared_tag" not in needle.tags
+    # unregister again when tag already removed from tags dict
+    n_share2.unregister("reason3")
 
 
 def test_tags_search_and_all(tmp_path: Path) -> None:
@@ -282,11 +332,20 @@ def test_image_loading_and_caching(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     bootmenu_ref = data_dir / "bootmenu.ref.json"
     needle.set_needles_dir(data_dir)
 
+    replaced: list[tuple[int, int, int, int]] = []
+    real_replace = needle.replace_image_rect
+
+    def fake_replace(image: core.Image, x: int, y: int, width: int, height: int) -> None:
+        replaced.append((x, y, width, height))
+        real_replace(image, x, y, width, height)
+
+    monkeypatch.setattr(needle, "replace_image_rect", fake_replace)
     n = needle.Needle(str(bootmenu_ref))
     assert n is not None
     img = n.get_image()
     assert img is not None
     assert img.width > 0
+    assert replaced == [(100, 60, 195, 100), (75, 115, 100, 100)]
 
     n_fail = needle.Needle(str(data_dir / "bootmenu-fail.ref.json"))
     assert n_fail is not None

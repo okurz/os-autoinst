@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from os_autoinst import core, log
+from os_autoinst import core, log, osutils
 from os_autoinst import vars as autoinst_vars
 
 if TYPE_CHECKING:
@@ -85,14 +85,14 @@ def _parse_single_area(
     click_state: list[bool],
 ) -> dict[str, object] | None:
     """Parse and validate one area dictionary."""
-    area: dict[str, object] = {tag: area_dict.get(tag, 0) for tag in ("xpos", "ypos", "width", "height")}
+    area: dict[str, object] = {tag: area_dict.get(tag) or 0 for tag in ("xpos", "ypos", "width", "height")}
     for tag in ("processing_flags", "max_offset"):
-        if tag in area_dict:
+        if area_dict.get(tag):
             area[tag] = area_dict[tag]
-    if "match" in area_dict:
+    if area_dict.get("match"):
         area["match"] = area_dict["match"]
-    area["type"] = area_dict.get("type", "match")
-    area["margin"] = area_dict.get("margin", DEFAULT_MARGIN)
+    area["type"] = area_dict.get("type") or "match"
+    area["margin"] = area_dict.get("margin") or DEFAULT_MARGIN
 
     click_point = area_dict.get("click_point")
     if click_point:
@@ -114,7 +114,7 @@ def _parse_areas(json_path: str, raw_areas: list[object]) -> list[dict[str, obje
         parsed = _parse_single_area(raw, json_path, click_state)
         if parsed is None:
             return None
-        if parsed["type"] in {"match", "ocr"}:
+        if re.search(r"match|ocr", str(parsed["type"])):
             gotmatch = True
         parsed_areas.append(parsed)
 
@@ -187,7 +187,7 @@ class Needle:
             return False
         self.area = areas
 
-        self.name = str(json_data.get("name") or Path(json_path).stem)
+        self.name = Path(json_path).stem
         png_name = json_data.get("png") or f"{self.name}.png"
         self.png = str(Path(json_path).parent / str(png_name))
         png_path = Path(self.png)
@@ -322,6 +322,43 @@ def set_needles_dir(directory: str | Path) -> None:
     _needles_dir = str(directory)
 
 
+def checkout_git_refspec(
+    directory: str | Path,
+    refspec_var: str = "NEEDLES_GIT_REFSPEC",
+) -> tuple[str | None, str | None]:
+    """Check out git refspec in target directory and return remote url and commit hash."""
+    dir_path = Path(directory)
+    if not dir_path.is_dir():
+        return None, None
+    refspec = autoinst_vars.get_var(refspec_var)
+    if refspec:
+        log.diag(f"Checking out local git refspec '{refspec}' in '{dir_path}'")
+        status, _ = osutils.run("git", "-C", str(dir_path), "checkout", "-q", str(refspec))
+        if status != 0:
+            msg = f"Failed to check out '{refspec}' in '{dir_path}'"
+            raise RuntimeError(msg)
+
+    git_dir = dir_path / ".git"
+    fetch_head = dir_path / "FETCH_HEAD"
+    if not git_dir.exists() and not fetch_head.exists():
+        url: str | None = "UNKNOWN (no .git found)"
+        git_hash: str | None = "UNKNOWN"
+    else:
+        status, hash_out = osutils.run("git", "-C", str(dir_path), "rev-parse", "HEAD")
+        git_hash = hash_out.strip() if status == 0 else "UNKNOWN"
+        status, remotes_out = osutils.run("git", "-C", str(dir_path), "remote")
+        remotes = remotes_out.splitlines() if status == 0 else []
+        if "origin" in remotes:
+            status, url_out = osutils.run("git", "-C", str(dir_path), "remote", "get-url", "origin")
+            url = url_out.strip() if status == 0 else "UNKNOWN (error on git remote call)"
+        else:
+            url = "UNKNOWN (origin remote not found)"
+
+    log.diag(f"git hash in '{dir_path}': {git_hash}")
+    log.diag(f"git url in '{dir_path}': \"{url}\"")
+    return url, git_hash
+
+
 def init(init_needles_dir: str | Path | None = None) -> str:
     """Scan and initialize all needles from target directory."""
     global _needles_dir  # ruff: ignore[global-statement]
@@ -345,6 +382,10 @@ def init(init_needles_dir: str | Path | None = None) -> str:
             raise RuntimeError(msg)
 
     _needles_dir = dir_str
+    url, git_hash = checkout_git_refspec(_needles_dir, "NEEDLES_GIT_REFSPEC")
+    autoinst_vars.set_var("NEEDLES_GIT_URL", url)
+    autoinst_vars.set_var("NEEDLES_GIT_HASH", git_hash)
+
     needles.clear()
     tags.clear()
     log.diag(f"init needles from {_needles_dir}")
