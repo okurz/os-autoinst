@@ -23,6 +23,7 @@ ERR_READ_ATTEMPTS = (
     "disconnects with '{console}->disable_vnc_stalls', for example in case of intended machine shutdown."
 )
 ERR_SERIAL_READ = "Could not read serial file {path}: {error}"
+ERR_KEY_EVENT_QUEUE_FULL = "QEMU: Shutting down the job"
 
 
 class BackendError(RuntimeError):
