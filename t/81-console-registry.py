@@ -225,3 +225,43 @@ def test_register_console():
         env={"OS_AUTOINST_IMPL_CONSOLE_REGISTERED": "python"},
     )
     assert isinstance(registry.console("registered"), WorkingConsole)
+
+
+def test_svirt_backend_console_wiring():
+    # BACKEND=svirt and OS_AUTOINST_IMPL_BACKEND=python selects svirt consoles
+    registry = ConsoleRegistry(
+        {
+            "svirt": {"class": "consoles::sshVirtsh", "args": {"hostname": "h", "password": "p"}},
+            "sut": {"class": "consoles::sshVirtshSUT", "args": {}},
+            "other": {"class": "consoles::vnc", "args": {}},
+        },
+        env={"OS_AUTOINST_IMPL_BACKEND": "python"},
+        variables={"BACKEND": "svirt"},
+    )
+    assert registry.implementation("svirt") == "python"
+    assert registry.implementation("sut") == "python"
+    assert registry.implementation("other") == "legacy"
+
+    # Per-console override wins
+    reg_override = ConsoleRegistry(
+        {
+            "svirt": {"class": "consoles::sshVirtsh", "args": {"hostname": "h", "password": "p"}},
+        },
+        env={"OS_AUTOINST_IMPL_BACKEND": "python", "OS_AUTOINST_IMPL_CONSOLE_SVIRT": "legacy"},
+        variables={"BACKEND": "svirt"},
+    )
+    assert reg_override.implementation("svirt") == "legacy"
+
+    # Non-svirt backend stays legacy
+    reg_qemu = ConsoleRegistry(
+        {
+            "svirt": {"class": "consoles::sshVirtsh", "args": {}},
+        },
+        env={"OS_AUTOINST_IMPL_BACKEND": "python"},
+        variables={"BACKEND": "qemu"},
+    )
+    assert reg_qemu.implementation("svirt") == "legacy"
+
+    # Can instantiate svirt console directly from registered classes
+    con = registry.console("svirt")
+    assert con.name == "openQA-SUT-1"

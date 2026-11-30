@@ -9,6 +9,7 @@ import re
 from typing import TYPE_CHECKING
 
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
+from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
@@ -17,8 +18,19 @@ if TYPE_CHECKING:
 ERR_UNKNOWN_CLASS = "console class '{class_name}' for console '{name}' is not registered"
 ERR_LEGACY = "console '{name}' is still served by the legacy implementation"
 CONSOLE_IMPL_PREFIX = "OS_AUTOINST_IMPL_CONSOLE_"
+_SVIRT_CONSOLE_CLASSES = {
+    "consoles::sshVirtsh",
+    "consoles::sshVirtshSUT",
+    "ssh-virtsh",
+    "ssh-virtsh-serial",
+}
 
-_CLASSES: dict[str, type[Console]] = {}
+_CLASSES: dict[str, type[Console]] = {
+    "consoles::sshVirtsh": SshVirtsh,
+    "consoles::sshVirtshSUT": SshVirtshSUT,
+    "ssh-virtsh": SshVirtsh,
+    "ssh-virtsh-serial": SshVirtshSUT,
+}
 
 
 def register_console(class_name: str, console_class: type[Console]) -> None:
@@ -56,7 +68,16 @@ class ConsoleRegistry:
 
     def implementation(self, name: str) -> str:
         """Return the selected implementation for one console, defaulting to legacy."""
-        return self._env.get(f"{CONSOLE_IMPL_PREFIX}{_env_suffix(name)}", "legacy")
+        override = self._env.get(f"{CONSOLE_IMPL_PREFIX}{_env_suffix(name)}")
+        if override:
+            return override
+        backend_impl = self._env.get("OS_AUTOINST_IMPL_BACKEND") or self._variables.get("OS_AUTOINST_IMPL_BACKEND")
+        backend = str(self._variables.get("BACKEND", "")).lower()
+        if backend == "svirt" and backend_impl == "python":
+            class_name = self._config.get(name, {}).get("class", "")
+            if class_name in _SVIRT_CONSOLE_CLASSES:
+                return "python"
+        return "legacy"
 
     def attach(self, backend: Backend) -> None:
         """Bind the registry and every existing console to a backend."""
