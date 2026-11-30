@@ -3,11 +3,41 @@
 # ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
 
 import json
+import textwrap
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from os_autoinst import autotest, perl_forwarders, perl_host, testapi
+
+SAMPLE_PM = textwrap.dedent(
+    """
+    package sample;
+    use feature 'signatures';
+    use testapi;
+    sub new ($class) { bless {}, $class }
+    sub run ($self, $run_args) {
+        main::loadtest('tests/other.pm', name => 'other#1');
+        main::loadtest('tests/another.pm');
+        testapi::assert_screen('bootmenu', 30);
+        testapi::record_info('Info', 'detail');
+        testapi::set_var('FROM_PERL', 'perl_value');
+        die 'sample failed' if $run_args && $run_args->{fail};
+        return {result => 'ok'};
+    }
+    sub post_fail_hook ($self) { main::loadtest('tests/post.pm'); return 1 }
+    1;
+    """
+).lstrip()
+
+MAIN_PM = textwrap.dedent(
+    """
+    use sample;
+    use testapi;
+    testapi::set_var('MAIN_RAN', 1);
+    1;
+    """
+).lstrip()
 
 
 @pytest.fixture(autouse=True)
@@ -45,34 +75,9 @@ def test_unknown_module_and_function() -> None:
 def test_main_pm_loadtest_and_run_over_rpc(tmp_path: Path) -> None:
     class_dir = tmp_path / "tests"
     class_dir.mkdir()
-    (class_dir / "sample.pm").write_text(
-        """package sample;
-use testapi;
-sub new { bless {}, shift }
-sub run {
-    my ($self, $run_args) = @_;
-    main::loadtest('tests/other.pm', name => 'other#1');
-    main::loadtest('tests/another.pm');
-    testapi::assert_screen('bootmenu', 30);
-    testapi::record_info('Info', 'detail');
-    testapi::set_var('FROM_PERL', 'perl_value');
-    die 'sample failed' if $run_args && $run_args->{fail};
-    return {result => 'ok'};
-}
-sub post_fail_hook { main::loadtest('tests/post.pm'); return 1 }
-1;
-""",
-        encoding="utf-8",
-    )
+    (class_dir / "sample.pm").write_text(SAMPLE_PM, encoding="utf-8")
     main_pm = tmp_path / "main.pm"
-    main_pm.write_text(
-        """use sample;
-use testapi;
-testapi::set_var('MAIN_RAN', 1);
-1;
-""",
-        encoding="utf-8",
-    )
+    main_pm.write_text(MAIN_PM, encoding="utf-8")
 
     registered: list[tuple[str, dict[str, object]]] = []
 
@@ -101,10 +106,7 @@ testapi::set_var('MAIN_RAN', 1);
             assert screen.call_args.args[:2] == ("bootmenu", 30)
             assert info.call_args.args == ("Info", "detail")
             assert testapi.get_var("FROM_PERL") == "perl_value"
-            assert [script for script, _ in registered] == [
-                "tests/other.pm",
-                "tests/another.pm",
-            ]
+            assert [script for script, _ in registered] == ["tests/other.pm", "tests/another.pm"]
             assert registered[0][1] == {"name": "other#1"}
 
             registered.clear()
@@ -152,22 +154,20 @@ def test_broken_main_pm_reports_error(tmp_path: Path) -> None:
     host = perl_host.PerlHost(casedir=tmp_path)
     host.start()
     try:
-        # A dying child surfaces as a disconnect, never as a silent success.
         response = host.load_main(broken)
-        assert response["status"] in {"error", "ok"}
+        assert response["status"] == "error"
+        assert response["message"]
     finally:
         host.close()
 
 
-def test_rpc_payload_roundtrip_is_json(tmp_path: Path) -> None:
+def test_rpc_payload_roundtrip_is_json() -> None:
     host = perl_host.PerlHost()
     host.start()
     try:
         assert host.sock is not None
-        payload = json.dumps({"cmd": "no_such_command"}) + "\n"
-        host.sock.sendall(payload.encode())
-        line = host.sock.recv(4096).decode()
-        assert json.loads(line)["status"] == "unknown command"
+        host.sock.sendall((json.dumps({"cmd": "no_such_command"}) + "\n").encode())
+        assert json.loads(host.sock.recv(4096).decode())["status"] == "unknown command"
     finally:
         host.close()
 

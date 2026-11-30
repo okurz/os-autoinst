@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,64 +21,65 @@ if TYPE_CHECKING:
 ERR_NOT_STARTED = "host not started"
 ERR_DISCONNECTED = "perl host disconnected"
 
-RUNNER = r"""
-use strict;
-use warnings;
-use IO::Handle;
-use JSON::PP;
+RUNNER = textwrap.dedent(
+    r"""
+    use feature 'signatures';
+    use strict;
+    use warnings;
+    use IO::Handle;
+    use JSON::PP;
 
-open(my $sock, "+<&=$ENV{OS_AUTOINST_PERL_HOST_FD}") or die "open socket: $!";
-$sock->autoflush(1);
+    open(my $sock, "+<&=$ENV{OS_AUTOINST_PERL_HOST_FD}") or die "open socket: $!";
+    $sock->autoflush(1);
 
-sub rpc_call {
-    my ($module, $func, $args) = @_;
-    print $sock JSON::PP->new->encode({cmd => 'call', module => $module, func => $func, args => $args}) . "\n";
-    my $line = <$sock>;
-    return undef unless $line;
-    return JSON::PP->new->decode($line)->{ret};
-}
-
-sub loadtest {
-    my ($script, %args) = @_;
-    print $sock JSON::PP->new->encode({cmd => 'loadtest', script => $script, args => \%args}) . "\n";
-    my $line = <$sock>;
-    return undef unless $line;
-    return JSON::PP->new->decode($line)->{ret};
-}
-
-my $run_args;
-while (my $line = <$sock>) {
-    my $req = JSON::PP->new->decode($line);
-    my $status = 'ok';
-    my $message;
-    $run_args = $req->{run_args} if exists $req->{run_args};
-    my $ok = eval {
-        if ($req->{cmd} eq 'load_main') {
-            require $req->{path};
-        }
-        elsif ($req->{cmd} eq 'run_module') {
-            my $class = $req->{class};
-            my $test = $class->new();
-            $test->run($run_args);
-        }
-        elsif ($req->{cmd} eq 'post_fail_hook') {
-            my $class = $req->{class};
-            my $test = $class->new();
-            $test->post_fail_hook();
-        }
-        else {
-            $status = 'unknown command';
-            $message = $req->{cmd};
-        }
-        1;
-    };
-    if (!$ok) {
-        $status = 'error';
-        $message = "$@";
+    sub rpc_call ($module, $func, $args) {
+        print $sock JSON::PP->new->encode({cmd => 'call', module => $module, func => $func, args => $args}) . "\n";
+        my $line = <$sock>;
+        return undef unless defined $line;
+        return JSON::PP->new->decode($line)->{ret};
     }
-    print $sock JSON::PP->new->encode({status => $status, message => $message}) . "\n";
-}
-"""
+
+    sub loadtest ($script, @args) {
+        print $sock JSON::PP->new->encode({cmd => 'loadtest', script => $script, args => {@args}}) . "\n";
+        my $line = <$sock>;
+        return undef unless defined $line;
+        return JSON::PP->new->decode($line)->{ret};
+    }
+
+    my $run_args;
+    while (my $line = <$sock>) {
+        my $req = JSON::PP->new->decode($line);
+        my $status = 'ok';
+        my $message;
+        $run_args = $req->{run_args} if exists $req->{run_args};
+        my $ok = eval {
+            if ($req->{cmd} eq 'load_main') {
+                require $req->{path};
+            }
+            elsif ($req->{cmd} eq 'run_module') {
+                my $class = $req->{class};
+                my $test = $class->new();
+                $test->run($run_args);
+            }
+            elsif ($req->{cmd} eq 'post_fail_hook') {
+                my $class = $req->{class};
+                my $test = $class->new();
+                $test->post_fail_hook();
+            }
+            else {
+                $status = 'unknown command';
+                $message = $req->{cmd};
+            }
+            1;
+        };
+        if (!$ok) {
+            $status = 'error';
+            $message = "$@";
+        }
+        print $sock JSON::PP->new->encode({status => $status, message => $message}) . "\n";
+    }
+    """
+).lstrip()
 
 _DISPATCH_MODULES: dict[str, str] = {
     "testapi": "testapi",
