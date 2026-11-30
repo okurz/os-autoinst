@@ -1,17 +1,15 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-import array
 import errno
 import os
 import socket
-import subprocess
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 from os_autoinst.ipc import (
     FilenoCapable,
-    _IpcState,
     decode_message,
     encode_message,
     random_token,
@@ -22,24 +20,8 @@ from os_autoinst.ipc import (
     set_interleaved_command_handler,
 )
 
-
-def test_encode_decode_helpers() -> None:
-    msg = {"alpha": 1, "beta": "two"}
-    encoded = encode_message(msg)
-    assert decode_message(encoded) == msg
-
-
-def test_random_token_alphabet_and_length() -> None:
-    tok = random_token(8)
-    assert len(tok) == 8
-    assert tok.isalpha()
-
-
-def test_ipc_parity_with_perl_oracle() -> None:
-    py_sock, pl_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-    os.set_inheritable(pl_sock.fileno(), True)
-
-    perl_script = r"""
+PERL = "/usr/bin/perl"
+PERL_PRELUDE = """
 use strict;
 use warnings;
 use lib qw(. ppmclibs);
@@ -50,40 +32,38 @@ require tinycv;
 use POSIX ();
 use Socket;
 use Socket::MsgHdr;
-
-my $fd = $ARGV[0];
-open(my $sk, "+<&", $fd) or die "Cannot open fd $fd: $!";
+open(my $sk, "+<&", $ARGV[0]) or die "cannot open fd: $!";
 $sk->autoflush(1);
+"""
 
-# 1. Token reply
-my $req = myjsonrpc::read_json($sk);
-die "missing req" unless $req;
-my $token = $req->{json_cmd_token};
-myjsonrpc::send_json($sk, {reply => "ack", json_cmd_token => $token});
-
-# 2. Token-less unsolicited message
+PERL_SCRIPTS = {
+    "token": """
+my $req = myjsonrpc::read_json($sk) or die "no request";
+myjsonrpc::send_json($sk, {reply => "ack", json_cmd_token => $req->{json_cmd_token}});
+""",
+    "unsolicited": """
 myjsonrpc::read_json($sk);
 myjsonrpc::send_json($sk, {unsolicited => "event_42"});
-
-# 3. Multi-flag message batch
+""",
+    "multi": """
 myjsonrpc::read_json($sk);
 myjsonrpc::send_json($sk, {batch => 1, json_cmd_token => "b1"});
 myjsonrpc::send_json($sk, {batch => 2, json_cmd_token => "b2"});
-
-# 4. Interleaved messages
+""",
+    "interleaved": """
 myjsonrpc::read_json($sk);
 myjsonrpc::send_json($sk, {interleaved => "first", json_cmd_token => "tok_b"});
 myjsonrpc::send_json($sk, {interleaved => "second", json_cmd_token => "tok_a"});
-
-# 5. Receive FD from Python via SCM_RIGHTS
+""",
+    "fd_receive": """
 my $msghdr = Socket::MsgHdr->new(buflen => 1024, controllen => 64);
 recvmsg($sk, $msghdr);
 my @cmsg = $msghdr->cmsghdr();
 my $recv_fd = unpack("i", $cmsg[2]);
 POSIX::write($recv_fd, "py2perl_ok", 10);
 POSIX::close($recv_fd);
-
-# 6. Send FD from Perl to Python via tinycv::send_with_fd
+""",
+    "fd_send": """
 myjsonrpc::read_json($sk);
 my ($pipe_r, $pipe_w) = POSIX::pipe();
 tinycv::send_with_fd($sk, "perl2py_fd", $pipe_w);
@@ -92,88 +72,131 @@ my $read_back = "";
 POSIX::read($pipe_r, $read_back, 10);
 POSIX::close($pipe_r);
 die "pipe readback failed: $read_back" unless $read_back eq "perl2py_ok";
-
-# 7. Magic close (QUIT)
+""",
+    "quit": """
 my $quit = myjsonrpc::read_json($sk);
 die "quit not undef" if defined $quit;
-
 myjsonrpc::send_json($sk, {QUIT => 1});
-close $sk;
-exit 0;
-"""
+""",
+}
 
-    proc = subprocess.Popen(
-        ["perl", "-e", perl_script, str(pl_sock.fileno())],
-        pass_fds=[pl_sock.fileno()],
-    )
+
+def _spawn_perl_oracle(mode: str) -> tuple[socket.socket, int]:
+    py_sock, pl_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    script = PERL_PRELUDE + PERL_SCRIPTS[mode]
+    pid = os.fork()
+    if pid == 0:
+        try:
+            py_sock.close()
+            os.dup2(pl_sock.fileno(), 0)
+        finally:
+            os.execvp(PERL, [PERL, "-e", script, "0"])  # ruff: ignore[start-process-with-no-shell]
+        os._exit(127)
     pl_sock.close()
+    return py_sock, pid
 
+
+def _finish(py_sock: socket.socket, pid: int) -> None:
+    py_sock.close()
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+
+
+def test_encode_decode_helpers() -> None:
+    msg = {"alpha": 1, "beta": "two"}
+    assert decode_message(encode_message(msg)) == msg
+
+
+def test_random_token_alphabet_and_length() -> None:
+    tok = random_token(8)
+    assert len(tok) == 8
+    assert tok.isalpha()
+
+
+def test_perl_oracle_token_reply() -> None:
+    py_sock, proc = _spawn_perl_oracle("token")
     try:
-        # 1. Token request and reply
         token = send_json(py_sock, {"cmd": "hello"})
         reply = read_json(py_sock, token=token)
         assert isinstance(reply, dict)
         assert reply.get("reply") == "ack"
         assert reply.get("json_cmd_token") == token
+    finally:
+        _finish(py_sock, proc)
 
-        # 2. Token-less unsolicited message
+
+def test_perl_oracle_unsolicited_message() -> None:
+    py_sock, proc = _spawn_perl_oracle("unsolicited")
+    try:
         send_json(py_sock, {"req": "send_unsolicited"})
         unsolicited = read_json(py_sock)
         assert isinstance(unsolicited, dict)
         assert unsolicited.get("unsolicited") == "event_42"
+    finally:
+        _finish(py_sock, proc)
 
-        # 3. Multi-flag read
+
+def test_perl_oracle_multi_read() -> None:
+    py_sock, proc = _spawn_perl_oracle("multi")
+    try:
         send_json(py_sock, {"req": "send_batch"})
         batch = read_json(py_sock, multi=True)
-        assert isinstance(batch, list)
         if len(batch) < 2:
-            extra = read_json(py_sock, multi=True)
-            if isinstance(extra, list):
-                batch.extend(extra)
-        assert len(batch) == 2
-        assert [b.get("batch") for b in batch if isinstance(b, dict)] == [1, 2]
+            batch.extend(read_json(py_sock, multi=True))
+        assert [item.get("batch") for item in batch if isinstance(item, dict)] == [1, 2]
+    finally:
+        _finish(py_sock, proc)
 
-        # 4. Interleaved command handling
+
+def test_perl_oracle_interleaved_handler() -> None:
+    py_sock, proc = _spawn_perl_oracle("interleaved")
+    try:
         captured: list[list[Any]] = []
         set_interleaved_command_handler(captured)
         send_json(py_sock, {"req": "send_interleaved"})
         item_a = read_json(py_sock, token="tok_a")
         assert isinstance(item_a, dict)
         assert item_a.get("interleaved") == "second"
-        assert len(captured) == 1
-        assert captured[0][0].get("interleaved") == "first"
+        expected = [[{"interleaved": "first", "json_cmd_token": "tok_b"}, py_sock.fileno()]]
+        assert captured == expected
         set_interleaved_command_handler(None)
+    finally:
+        _finish(py_sock, proc)
 
-        # 5. Send FD from Python to Perl
+
+def test_perl_oracle_fd_each_direction() -> None:
+    py_sock, proc = _spawn_perl_oracle("fd_receive")
+    try:
         pipe_r, pipe_w = os.pipe()
         send_fds(py_sock, b"py_fd_msg", [pipe_w])
         os.close(pipe_w)
-        received_by_perl = os.read(pipe_r, 10)
+        assert os.read(pipe_r, 10) == b"py2perl_ok"
         os.close(pipe_r)
-        assert received_by_perl == b"py2perl_ok"
+    finally:
+        _finish(py_sock, proc)
 
-        # 6. Receive FD from Perl into Python
+    py_sock, proc = _spawn_perl_oracle("fd_send")
+    try:
         send_json(py_sock, {"req": "send_fd"})
         msg, received_fds = recv_fds(py_sock, bufsize=64, max_fds=2)
         assert msg == b"perl2py_fd"
         assert len(received_fds) == 1
         os.write(received_fds[0], b"perl2py_ok")
         os.close(received_fds[0])
-
-        # 7. Magic close in both directions
-        send_json(py_sock, {"QUIT": 1})
-        quit_reply = read_json(py_sock)
-        assert quit_reply is None
-
-        proc.wait(timeout=5)
-        assert proc.returncode == 0
     finally:
-        py_sock.close()
-        if proc.poll() is None:
-            proc.kill()
+        _finish(py_sock, proc)
 
 
-class DummyFileno:
+def test_perl_oracle_magic_close() -> None:
+    py_sock, proc = _spawn_perl_oracle("quit")
+    try:
+        send_json(py_sock, {"QUIT": 1})
+        assert read_json(py_sock) is None
+    finally:
+        _finish(py_sock, proc)
+
+
+class _FilenoWrapper:
     def __init__(self, fd: int) -> None:
         self._fd = fd
 
@@ -181,171 +204,175 @@ class DummyFileno:
         return self._fd
 
 
-def test_ipc_unit_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_token_preserved_and_fileno_wrapper() -> None:
     s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        # Test FilenoCapable wrapper and preserving custom token
-        dummy = DummyFileno(s1.fileno())
+        dummy = _FilenoWrapper(s1.fileno())
         assert isinstance(dummy, FilenoCapable)
-        tok = send_json(dummy, {"json_cmd_token": "custom123", "value": 99})
-        assert tok == "custom123"
-
-        # Read back with matching token
+        assert send_json(dummy, {"json_cmd_token": "custom123", "value": 99}) == "custom123"
         res = read_json(s2.fileno(), token="custom123")
         assert isinstance(res, dict)
         assert res.get("value") == 99
+    finally:
+        s1.close()
+        s2.close()
 
-        # Test buffered results without multi
+
+def test_buffered_results_and_none_entries() -> None:
+    s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
         send_json(s1, {"json_cmd_token": "first_msg"})
         send_json(s1, {"json_cmd_token": "second_msg"})
-        m2 = read_json(s2, token="second_msg")
-        assert isinstance(m2, dict)
-        assert m2.get("json_cmd_token") == "second_msg"
-        m1 = read_json(s2)
-        assert isinstance(m1, dict)
-        assert m1.get("json_cmd_token") == "first_msg"
+        second = read_json(s2, token="second_msg")
+        assert isinstance(second, dict)
+        assert second.get("json_cmd_token") == "second_msg"
+        first = read_json(s2)
+        assert isinstance(first, dict)
+        assert first.get("json_cmd_token") == "first_msg"
 
-        # Test multi with pre-buffered results
-        send_json(s1, {"json_cmd_token": "t1"})
-        send_json(s1, {"json_cmd_token": "t2"})
-        # Read with a non-matching token to buffer both
-        set_interleaved_command_handler(None)
-        # We can directly trigger multi when results already buffered
-        m_list = read_json(s2, multi=True)
-        assert isinstance(m_list, list)
-        if len(m_list) < 2:
-            m_list.extend(read_json(s2, multi=True))
-        assert len(m_list) == 2
+        send_json(s1, {"QUIT": 1})
+        assert read_json(s2, token="never_matches") is None
+        assert read_json(s2) is None
 
-        # Test pre-buffered multi return
-        send_json(s1, {"json_cmd_token": "m_pre"})
-        send_json(s1, {"json_cmd_token": "other_token"})
-        m_other = read_json(s2, token="other_token")
-        assert isinstance(m_other, dict)
-        assert m_other.get("json_cmd_token") == "other_token"
-        # Now m_pre is in buffered results!
-        multi_from_cache = read_json(s2, multi=True)
-        assert isinstance(multi_from_cache, list)
-        assert len(multi_from_cache) == 1
-        item_pre = multi_from_cache[0]
-        assert isinstance(item_pre, dict)
-        assert item_pre.get("json_cmd_token") == "m_pre"
+        send_json(s1, {"json_cmd_token": "cached"})
+        send_json(s1, {"json_cmd_token": "other"})
+        other = read_json(s2, token="other")
+        assert isinstance(other, dict)
+        cached = read_json(s2, multi=True)
+        assert len(cached) == 1
+        cached_item = cached[0]
+        assert isinstance(cached_item, dict)
+        assert cached_item.get("json_cmd_token") == "cached"
+    finally:
+        s1.close()
+        s2.close()
 
-        # Test callable interleaved handler
+
+def test_callable_interleaved_handler() -> None:
+    s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
         handler_calls: list[dict[str, Any]] = []
 
-        def my_handler(msg: dict[str, object], fd: int) -> None:
+        def handler(msg: dict[str, object], fd: int) -> None:
             handler_calls.append(msg)
 
-        set_interleaved_command_handler(my_handler)
+        set_interleaved_command_handler(handler)
         send_json(s1, {"json_cmd_token": "skip_me"})
         send_json(s1, {"json_cmd_token": "target_me"})
         target = read_json(s2, token="target_me")
         assert isinstance(target, dict)
         assert target.get("json_cmd_token") == "target_me"
-        assert len(handler_calls) == 1
-        assert handler_calls[0].get("json_cmd_token") == "skip_me"
+        assert handler_calls == [{"json_cmd_token": "skip_me"}]
         set_interleaved_command_handler(None)
-
-        # Test None in cached results skipped when searching for token
-        _IpcState.results[s2.fileno()] = [None, {"json_cmd_token": "found_it"}]
-        res_token = read_json(s2, token="found_it")
-        assert isinstance(res_token, dict)
-        assert res_token.get("json_cmd_token") == "found_it"
-        # The leftover None can now be read
-        assert read_json(s2) is None
-
-        # Test partial JSON buffer decode error branch
-        _IpcState.buffers[s2.fileno()] = '{"split":'
-        s1.sendall(b'"chunk"}\n')
-        m_split = read_json(s2)
-        assert isinstance(m_split, dict)
-        assert m_split.get("split") == "chunk"
-
-        # Test broken pipe on send_json
-        s2.close()
-        with pytest.raises(ConnectionResetError, match="myjsonrpc: remote end terminated connection"):
-            send_json(s1, {"msg": "fail"})
-
-        # Test EOF on read_json
-        s1.close()
-        s3, s4 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-        s3.close()
-        assert read_json(s4) is None
-        assert read_json(s4, multi=True) == []
-
-        # Test OSError during socket read in _read_more_data
-        s5, s6 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-        s5.sendall(b"trigger_read")
-
-        def mock_read_err(fd: int, sz: int) -> bytes:
-            raise OSError("simulated read err")
-
-        monkeypatch.setattr(os, "read", mock_read_err)
-        assert read_json(s6) is None
-        s5.close()
-        s6.close()
-        s4.close()
     finally:
         s1.close()
         s2.close()
 
 
-def test_fd_passing_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_partial_buffer_and_eof() -> None:
     s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        # Test send_fds and recv_fds with integer file descriptors
-        p_r, p_w = os.pipe()
-        send_fds(s1.fileno(), b"data", [p_r])
-        os.close(p_r)
+        s1.sendall(b'{"split":')
+        tail_script = 'select undef, undef, undef, 0.3; print qq|"chunk"}|;'
+        pid = os.fork()
+        if pid == 0:
+            try:
+                s2.close()
+                os.dup2(s1.fileno(), 1)
+            finally:
+                os.execvp(PERL, [PERL, "-e", tail_script])  # ruff: ignore[start-process-with-no-shell]
+            os._exit(127)
+        split = read_json(s2)
+        _, status = os.waitpid(pid, 0)
+        assert os.waitstatus_to_exitcode(status) == 0
+        assert isinstance(split, dict)
+        assert split.get("split") == "chunk"
+    finally:
+        s1.close()
+        s2.close()
 
+    s3, s4 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    s3.close()
+    try:
+        assert read_json(s4) is None
+        assert read_json(s4, multi=True) == []
+    finally:
+        s4.close()
+
+
+def test_send_json_broken_pipe() -> None:
+    s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    s2.close()
+    try:
+        with pytest.raises(ConnectionResetError, match="remote end terminated connection"):
+            send_json(s1, {"msg": "fail"})
+    finally:
+        s1.close()
+
+
+def test_fd_passing_with_integer_descriptors() -> None:
+    s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        pipe_r, pipe_w = os.pipe()
+        send_fds(s1.fileno(), b"data", [pipe_r])
+        os.close(pipe_r)
         msg, fds = recv_fds(s2.fileno(), max_fds=4)
         assert msg == b"data"
         assert len(fds) == 1
-        os.write(p_w, b"ok")
-        os.close(p_w)
-        read_back = os.read(fds[0], 2)
+        os.write(pipe_w, b"ok")
+        os.close(pipe_w)
+        assert os.read(fds[0], 2) == b"ok"
         os.close(fds[0])
-        assert read_back == b"ok"
-
-        # Test recv_fds when ancdata contains non-SCM_RIGHTS data
-        class MockSocket:
-            def recvmsg(self, bufsize: int, cmsg_space: int) -> tuple[bytes, list[Any], int, Any]:
-                return b"non_fd", [(socket.SOL_SOCKET, 9999, b"\x00" * 4)], 0, None
-
-        msg2, fds2 = recv_fds(cast(socket.socket, MockSocket()), max_fds=2)
-        assert msg2 == b"non_fd"
-        assert fds2 == []
     finally:
         s1.close()
         s2.close()
+
+
+def test_recv_fds_ignores_other_ancillary_data() -> None:
+    fake_sock = MagicMock()
+    fake_sock.recvmsg.return_value = (b"non_fd", [(socket.SOL_SOCKET, 9999, b"\x00" * 4)], 0, None)
+    msg, fds = recv_fds(cast("socket.socket", fake_sock), max_fds=2)
+    assert msg == b"non_fd"
+    assert fds == []
 
 
 def test_write_error_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        # Simulate os.write returning 0
-        monkeypatch.setattr(os, "write", lambda fd, data: 0)
+        monkeypatch.setattr(os, "write", lambda _fd, _data: 0)
         with pytest.raises(BrokenPipeError, match="Zero bytes written"):
             send_json(s1, {"x": 1})
 
-        # Simulate os.write raising EPIPE OSError
         def mock_epipe(fd: int, data: bytes) -> int:
             err = OSError(errno.EPIPE, "Broken pipe")
             err.errno = errno.EPIPE
             raise err
 
         monkeypatch.setattr(os, "write", mock_epipe)
-        with pytest.raises(ConnectionResetError, match="myjsonrpc: remote end terminated connection"):
+        with pytest.raises(ConnectionResetError, match="remote end terminated connection"):
             send_json(s1, {"x": 1})
 
-        # Simulate os.write raising other OSError
         def mock_other_err(fd: int, data: bytes) -> int:
             raise OSError(errno.EIO, "I/O error")
 
         monkeypatch.setattr(os, "write", mock_other_err)
         with pytest.raises(OSError, match="I/O error"):
             send_json(s1, {"x": 1})
+    finally:
+        s1.close()
+        s2.close()
+
+
+def test_read_oserror_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    s1.sendall(b"trigger_read")
+    try:
+
+        def mock_read_err(_fd: int, _size: int) -> bytes:
+            raise OSError("simulated read error")
+
+        monkeypatch.setattr(os, "read", mock_read_err)
+        assert read_json(s2) is None
     finally:
         s1.close()
         s2.close()
