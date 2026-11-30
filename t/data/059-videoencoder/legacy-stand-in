@@ -7,7 +7,7 @@ set -eu
 output=
 for argument in "$@"; do
     case $argument in
-    *.ogv) output=$argument ;;
+        *.ogv) output=$argument ;;
     esac
 done
 [ -n "$output" ] || exit 1
