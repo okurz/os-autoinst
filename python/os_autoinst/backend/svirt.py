@@ -45,8 +45,6 @@ class SvirtBackend(Backend):
     ) -> None:
         """Initialize the svirt backend with variables and console registry."""
         vars_dict = dict(variables or {})
-        vars_dict.setdefault("QEMURAM", 1024)
-        vars_dict.setdefault("QEMUCPUS", 1)
         if "WORKER_HOSTNAME" not in vars_dict:
             msg = "Need variable WORKER_HOSTNAME"
             raise BackendError(msg)

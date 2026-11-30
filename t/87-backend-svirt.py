@@ -191,8 +191,8 @@ def test_svirt_backend_constants_and_init():
         SvirtBackend({})
 
     backend = SvirtBackend(make_vars())
-    assert backend.variables["QEMURAM"] == 1024
-    assert backend.variables["QEMUCPUS"] == 1
+    assert "QEMURAM" not in backend.variables
+    assert "QEMUCPUS" not in backend.variables
     assert backend.vmm_family == "kvm"
     assert not backend.is_hyperv
     assert not backend.is_vmware

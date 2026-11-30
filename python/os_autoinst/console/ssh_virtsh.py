@@ -26,7 +26,7 @@ class SshVirtshError(BackendError):
 
 
 class DomainXml:
-    """Builder for libvirt domain XML configurations."""
+    """Builder for libvirt domain XML configurations mirroring consoles/sshVirtsh.pm."""
 
     def __init__(
         self,
@@ -38,14 +38,21 @@ class DomainXml:
         self.name = name
         self.vmm_family = str(p.get("vmm_family", "kvm"))
         self.vmm_type = str(p.get("vmm_type", "hvm"))
-        self.arch = str(p.get("arch", "x86_64"))
-        raw_mem = p.get("memory", 1024)
-        self.memory = int(raw_mem) if raw_mem is not None else 1024
-        raw_vcpu = p.get("vcpu", 1)
-        self.vcpu = int(raw_vcpu) if raw_vcpu is not None else 1
-        self.devices: list[str] = [
-            "<emulator>/usr/bin/qemu-system-x86_64</emulator>",
-        ]
+        self.arch = str(p.get("arch", ""))
+        self.firmware = str(p.get("firmware", "efi"))
+        self.uefi = bool(p.get("uefi"))
+        self.description = str(p.get("description", ""))
+        raw_mem = p.get("memory")
+        if not raw_mem:
+            msg = "Need variable QEMURAM"
+            raise SshVirtshError(msg)
+        self.memory = int(raw_mem)
+        raw_vcpu = p.get("vcpu")
+        if not raw_vcpu:
+            msg = "Need variable QEMUCPUS"
+            raise SshVirtshError(msg)
+        self.vcpu = int(raw_vcpu)
+        self.devices: list[str] = []
 
     def add_pty(self, port: int = 0) -> None:
         """Add PTY console device."""
@@ -74,16 +81,34 @@ class DomainXml:
 
     def to_string(self) -> str:
         """Render the full XML string."""
+        os_attrs = f" firmware='{self.firmware}'" if self.uefi and self.vmm_family == "vmware" else ""
+        arch_attr = f" arch='{self.arch}'" if self.vmm_family == "vmware" else ""
+        kernel = (
+            "<kernel>/usr/lib/grub2/x86_64-xen/grub.xen</kernel>"
+            if self.vmm_family == "xen" and self.vmm_type == "linux"
+            else ""
+        )
+        features = "".join(f"<{feature}/>" for feature in self._features())
+        on_reboot = "  <on_reboot>destroy</on_reboot>\n" if self.vmm_family in {"xen", "kvm"} else ""
         devs = "\n    ".join(self.devices)
         return (
             f"<domain type='{self.vmm_family}'>\n"
             f"  <name>{self.name}</name>\n"
+            f"  <description>{self.description}</description>\n"
             f"  <memory unit='MiB'>{self.memory}</memory>\n"
             f"  <vcpu>{self.vcpu}</vcpu>\n"
-            f"  <os><type arch='{self.arch}'>{self.vmm_type}</type></os>\n"
+            f"  <os{os_attrs}><type{arch_attr}>{self.vmm_type}</type>{kernel}</os>\n"
+            f"  <features>{features}</features>\n"
+            f"{on_reboot}"
             f"  <devices>\n    {devs}\n  </devices>\n"
             f"</domain>"
         )
+
+    def _features(self) -> list[str]:
+        """Return the libvirt CPU features required for a clean guest shutdown."""
+        if self.arch == "s390x":
+            return ["apic", "pae"]
+        return ["acpi", "apic", "pae"]
 
 
 class SshVirtsh(Console):
@@ -205,14 +230,19 @@ class SshVirtsh(Console):
 
     def _init_xml(self) -> DomainXml:
         """Initialize domain XML configuration."""
+        openqa_hostname = self.variables.get("OPENQA_HOSTNAME", "no-webui-set")
+        scenario = self.variables.get("NAME", "0-no-scenario")
         xml_builder = DomainXml(
             self.name,
             {
                 "vmm_family": self.vmm_family,
                 "vmm_type": self.vmm_type,
-                "arch": str(self.variables.get("ARCH", "x86_64")),
-                "memory": self.variables.get("QEMURAM", 1024),
-                "vcpu": self.variables.get("QEMUCPUS", 1),
+                "arch": str(self.variables.get("ARCH", "")),
+                "firmware": self.vmm_firmware,
+                "uefi": bool(self.variables.get("UEFI")),
+                "description": f"openQA WebUI: {openqa_hostname} ({self.instance}): {scenario}",
+                "memory": self.variables.get("QEMURAM"),
+                "vcpu": self.variables.get("QEMUCPUS"),
             },
         )
         self.domainxml = xml_builder
