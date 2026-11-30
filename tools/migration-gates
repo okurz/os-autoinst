@@ -358,6 +358,13 @@ if [[ $1 == --list ]]; then
     exit 0
 fi
 
+if [[ $dry_run != 1 ]] && [[ -n $(git status --porcelain) ]]; then
+    printf 'REFUSED: the worktree has uncommitted changes.\n' >&3
+    printf 'The measured steps require a committed tree; this is a gate precondition, not a package failure.\n' >&3
+    printf 'Commit or stash the changes and run the gate again.\n' >&3
+    exit 2
+fi
+
 mkdir -p "$log_dir"
 for package in "$@"; do
     log_file=$log_dir/$package.log
