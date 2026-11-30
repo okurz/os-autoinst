@@ -94,6 +94,23 @@ rust_gates() {
     rust_coverage
 }
 
+# Perl coverage is one full instrumented run of the whole suite, so it stays the
+# last step of every package and can be opted out of explicitly. A missing
+# Devel::Cover is a note, never a silent pass.
+perl_coverage() {
+    if [[ ${GATES_NO_COVERAGE:-0} == 1 ]]; then
+        note perl-coverage "skipped (GATES_NO_COVERAGE=1)"
+        return 0
+    fi
+    if ! command -v cover > /dev/null 2>&1; then
+        note perl-coverage "skipped (cover or Devel::Cover missing)"
+        return 0
+    fi
+    run perl-coverage make coverage-codecovbash || return 1
+    run perl-coverage-check tools/check-line-coverage build/cover_db/codecov.json || return 1
+    return 0
+}
+
 rust_coverage() {
     local json=$log_dir/rust-coverage.json
     if ! cargo llvm-cov --version > /dev/null 2>&1; then
@@ -240,7 +257,7 @@ for package in "$@"; do
     log_file=$log_dir/$package.log
     printf '=== %s %s\n' "$(date -Is)" "$package" > "$log_file"
     if [[ $dry_run == 1 ]]; then echo "$package"; else printf '%-14s ' "$package"; fi
-    if package_gates "$package" >> "$log_file" 2>&1; then
+    if package_gates "$package" >> "$log_file" 2>&1 && perl_coverage >> "$log_file" 2>&1; then
         echo PASS
     else
         echo "FAIL ($log_file)"
