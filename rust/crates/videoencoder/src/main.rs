@@ -305,6 +305,7 @@ mod tests {
     struct MockSink {
         frames: Vec<Vec<u8>>,
         fail_write: bool,
+        fail_after: Option<usize>,
         fail_finish: bool,
         finished: bool,
     }
@@ -313,6 +314,12 @@ mod tests {
         fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
             if self.fail_write {
                 return Err(io::Error::other("write error"));
+            }
+            if let Some(remaining) = self.fail_after {
+                if remaining == 0 {
+                    return Err(io::Error::other("write error"));
+                }
+                self.fail_after = Some(remaining - 1);
             }
             self.frames.push(frame.to_vec());
             Ok(())
@@ -581,6 +588,38 @@ mod tests {
         let mut reader_fin = Cursor::new(&input);
         assert_eq!(
             process_protocol(&mut reader_fin, &cfg, Some(&mut sink_fail_finish)),
+            Err(1)
+        );
+    }
+
+    #[test]
+    fn test_trailing_repeats_and_tail_write_error() {
+        let ppm = sample_ppm(2, 2, 1, 2, 3);
+        let mut input = format!("E {}\n", ppm.len()).into_bytes();
+        input.extend_from_slice(&ppm);
+        input.extend_from_slice(b"R\nR\nR\n");
+
+        let cfg = Config {
+            output_path: "out.ogv".into(),
+            output_video: true,
+            xres: 2,
+            yres: 2,
+            live_log_path: PathBuf::from("nonexistent_live_log"),
+            screenshot_dir: PathBuf::from("qemuscreenshot"),
+        };
+
+        let mut sink = MockSink::default();
+        let mut reader = Cursor::new(&input);
+        assert_eq!(process_protocol(&mut reader, &cfg, Some(&mut sink)), Ok(()));
+        assert_eq!(sink.frames.len(), 5);
+
+        let mut reader_again = Cursor::new(&input);
+        let mut failing = MockSink {
+            fail_after: Some(4),
+            ..Default::default()
+        };
+        assert_eq!(
+            process_protocol(&mut reader_again, &cfg, Some(&mut failing)),
             Err(1)
         );
     }
