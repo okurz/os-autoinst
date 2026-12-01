@@ -65,6 +65,9 @@ style_gates() {
     run tidy tools/tidyall --git || return 1
     run perl-style make test-perl-testsuite TESTS="xt/01-style.t xt/02-perlcritic.t" || return 1
     [[ -d python ]] && { run python-style tools/check-python-style || return 1; }
+    [[ -d python ]] && { run python-maintainability tools/check-python-maintainability || return 1; }
+    [[ -d python ]] && { run python-code-health tools/check-python-code-health || return 1; }
+    [[ -d python ]] && { run python-conventions tools/check-python-conventions || return 1; }
     return 0
 }
 
