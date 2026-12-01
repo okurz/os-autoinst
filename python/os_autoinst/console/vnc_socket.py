@@ -36,8 +36,17 @@ if TYPE_CHECKING:
 class VNCSocketMixin:
     """VNCSocketMixin mixin."""
 
-    def __init__(self, args: dict[str, object] | None = None, *, variables: dict[str, object] | None = None) -> None:
+    def __init__(
+        self,
+        args: dict[str, object] | str | None = None,
+        console_args: dict[str, object] | None = None,
+        *,
+        variables: dict[str, object] | None = None,
+        backend: object = None,
+    ) -> None:
         """Create a VNC client from connection attributes and job variables."""
+        _ = backend
+        connection: dict[str, object] = args if isinstance(args, dict) else dict(console_args or {})
         self.variables = dict(variables or {})
         self.description: str | None = None
         self.hostname: str | None = None
@@ -73,7 +82,7 @@ class VNCSocketMixin:
         self.jpeg: int = 0
         self._inflater: zlib._Decompress | None = None
         self._inflater_total: int = 0
-        for key, value in (args or {}).items():
+        for key, value in connection.items():
             setattr(self, key, value)
 
     def _write(self, data: bytes) -> bool:
@@ -184,8 +193,11 @@ class VNCSocketMixin:
 
     def _security_des(self) -> None:
         """Perform the DES challenge/response exchange."""
+        if not self.password:
+            msg = "VNC authentication requires a password"
+            raise RuntimeError(msg)
         challenge = self._read_exact(16)
-        key = (self.password or "").encode()[:8]
+        key = self.password.encode()[:8]
         key += b"\0" * (8 - len(key) % 8) if len(key) % 8 else b""
         realkey = bytes(_reverse_byte(byte) for byte in key)
         self._write(des_encrypt(challenge, realkey))
@@ -227,7 +239,7 @@ class VNCSocketMixin:
             if struct.unpack(">I", self._read_exact(4))[0]:
                 msg = "login failed"
                 raise RuntimeError(msg)
-        elif not self._connected() and security_type != SEC_TYPE_IKVM:
+        elif not self._connected():
             msg = "login failed"
             raise RuntimeError(msg)
 

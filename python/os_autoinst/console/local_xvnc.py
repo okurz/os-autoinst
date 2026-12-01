@@ -69,7 +69,8 @@ class LocalXvnc(VncBase):
         arguments = [xterm_vt_cmd, "-title", window_name, "-e", "bash", "-c", command]
         if self.args.get("log"):
             Path("ulogs").mkdir(parents=True, exist_ok=True)
-            arguments = ["script", "-af", "ulogs/hardware-console-log.txt", "-c", " ".join(arguments)]
+            command = f'script -af ulogs/hardware-console-log.txt -c "{command}"'
+            arguments[-1] = command
         environment = {**os.environ, "DISPLAY": display}
         process = subprocess.Popen(arguments, env=environment)  # ruff: ignore[subprocess-without-shell-equals-true]
         log.diag(f"Xterm PID: {process.pid}")

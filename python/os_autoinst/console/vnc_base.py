@@ -53,7 +53,10 @@ class VncBase(Console):
 
     def _typing_limit(self) -> int:
         """Return the configured maximum number of keys per second."""
-        return int(self.variables.get("TYPING_LIMIT") or VNC_TYPING_LIMIT_DEFAULT or 1)
+        configured = self.variables.get("TYPING_LIMIT")
+        if configured is None:
+            return VNC_TYPING_LIMIT_DEFAULT
+        return int(configured) or 1
 
     def send_key_event(self, key: str, delay: float) -> None:
         """Send one key through the VNC client."""
@@ -123,9 +126,8 @@ class VncBase(Console):
     def _mouse_move(self, x: int, y: int) -> None:
         """Move the pointer and remember the position."""
         if self.mouse is None:
-            msg = "need mouse position"
-            raise RuntimeError(msg)
-        if self.mouse["x"] == x and self.mouse["y"] == y:
+            self.mouse = {}
+        if self.mouse.get("x") == x and self.mouse.get("y") == y:
             delta = -5 if x > self.mouse_width() / 2 else 5
             self.mouse_move_to(x + delta, y)
         self.mouse["x"] = x
@@ -175,6 +177,11 @@ class VncBase(Console):
             return None
         self.vnc.check_vnc_stalls = 0
         return 0
+
+    @override
+    def activate(self) -> None:
+        """Connect to the VNC server configured for this console."""
+        self.connect_remote(self.args)
 
     def connect_remote(self, args: dict[str, object]) -> VNC:
         """Open a VNC connection to the configured host and port."""

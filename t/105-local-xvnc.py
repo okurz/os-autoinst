@@ -87,7 +87,8 @@ def test_callxterm_starts_with_and_without_log(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.chdir(tmp_path)
     console.args["log"] = 1
     console.callxterm("true", "window1")
-    assert starts[1][0][0] == "script"
+    assert starts[1][0][0] == "/usr/bin/xterm-console"
+    assert starts[1][0][-1].startswith("script -af ulogs/hardware-console-log.txt -c ")
     assert (tmp_path / "ulogs").is_dir()
 
 
@@ -111,8 +112,8 @@ def test_fullscreen_uses_xdotool(monkeypatch: pytest.MonkeyPatch):
     console.DISPLAY = ":9"
     calls: list[tuple[list[str], dict[str, str]]] = []
 
-    def fake_run(arguments, check, capture_output=False, text=False, env=None):
-        calls.append((arguments, env))
+    def fake_run(arguments, check, **kwargs):
+        calls.append((arguments, kwargs["env"]))
         output = "12345\n" if arguments[1] == "search" else ""
         return SimpleNamespace(returncode=7, stdout=output)
 

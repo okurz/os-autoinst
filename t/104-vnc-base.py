@@ -7,6 +7,7 @@ from __future__ import annotations
 import os_autoinst.backend as backend_package
 import pytest
 from os_autoinst.console import vnc_base as vnc_base_module
+from os_autoinst.console.registry import ConsoleRegistry
 from os_autoinst.console.vnc import VNC
 from os_autoinst.console.vnc_base import VncBase
 
@@ -85,7 +86,7 @@ def test_disable_and_disable_vnc_stalls():
 
 def test_connect_remote(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(VNC, "login", lambda self, timeout=None: None)
-    console = VncBase("sut", {}, variables={"VNC_TIMEOUT_LOCAL": 3})
+    console = VncBase("sut", {"hostname": "localhost", "port": 42}, variables={"VNC_TIMEOUT_LOCAL": 3})
     client = console.connect_remote({"hostname": "localhost", "port": 42, "connect_timeout": 1})
     assert client.hostname == "localhost"
     assert client.port == 42
@@ -96,6 +97,11 @@ def test_connect_remote(monkeypatch: pytest.MonkeyPatch):
         console.connect_remote({"hostname": "localhost"})
     with pytest.raises(RuntimeError, match="Need parameters"):
         console.connect_remote({"port": 42})
+
+    activated: list[dict[str, object]] = []
+    monkeypatch.setattr(console, "connect_remote", activated.append)
+    assert console.select() is True
+    assert activated == [{"hostname": "localhost", "port": 42}]
 
 
 def test_request_screen_update_and_current_screen(monkeypatch: pytest.MonkeyPatch):
@@ -155,7 +161,7 @@ def test_type_string_uses_typing_limit_and_capture_loop():
     console = VncBase("sut", {})
     assert console._typing_limit() == 30
     console.variables["TYPING_LIMIT"] = 0
-    assert console._typing_limit() == 30
+    assert console._typing_limit() == 1
     console.variables["TYPING_LIMIT"] = 12
     assert console._typing_limit() == 12
 
@@ -218,8 +224,10 @@ def test_mouse_dimensions_and_moves():
     assert console.mouse_hide({"border_offset": 2}) == {"absolute": 1}
     assert fake.calls == [("mouse_move_to", 77, 57)]
 
-    with pytest.raises(RuntimeError, match="need mouse position"):
-        VncBase("sut", {})._mouse_move(1, 1)
+    fresh = VncBase("sut", {})
+    fresh.vnc = fake
+    fresh._mouse_move(1, 1)
+    assert fresh.mouse == {"x": 1, "y": 1}
 
 
 def test_mouse_set_and_button_masks():
@@ -249,3 +257,13 @@ def test_mouse_set_and_button_masks():
     console.vnc = None
     with pytest.raises(RuntimeError, match="No VNC console connection available"):
         console.mouse_button({"button": "left"})
+
+
+def test_registry_instantiates_the_vnc_helper_alias():
+    registry = ConsoleRegistry(
+        {"vnc": {"class": "consoles::VNC", "args": {"hostname": "helper"}}},
+        env={"OS_AUTOINST_IMPL_CONSOLE_VNC": "python"},
+    )
+    client = registry.console("vnc")
+    assert isinstance(client, VNC)
+    assert client.hostname == "helper"

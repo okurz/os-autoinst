@@ -126,13 +126,14 @@ class VNCFramebufferMixin:
         """Receive and dispatch one non-blocking server message."""
         if self.socket is None:
             raise RuntimeError(_SOCKET_ERROR)
+        timeout = self.socket.gettimeout()  # type: ignore[union-attr]
         self.socket.setblocking(False)  # type: ignore[union-attr]  # ruff: ignore[boolean-positional-value-in-call]
         try:
             data = self.socket.recv(1)  # type: ignore[union-attr]
         except BlockingIOError:
             return None
         finally:
-            self.socket.setblocking(True)  # type: ignore[union-attr]  # ruff: ignore[boolean-positional-value-in-call]
+            self.socket.settimeout(timeout)  # type: ignore[union-attr]
         if not data:
             msg = "socket closed: 0"
             raise RuntimeError(msg)
@@ -172,8 +173,10 @@ class VNCFramebufferMixin:
         x, y, width, height = rect
         if encoding == ENC_RAW and not self.ikvm:
             data = self._read_exact(int(width * height * (self._bpp or 0) / 8))
-            if image is not None:
-                _native().map_raw_data(image, data, int(self.vncinfo or 0), rect)
+            if image is None:
+                msg = "no framebuffer for RAW update"
+                raise RuntimeError(msg)
+            _native().map_raw_data(image, data, int(self.vncinfo or 0), rect)
         elif encoding == ENC_TIGHT:
             self._receive_tight_encoding(rect)
         elif encoding == ENC_ZRLE:
