@@ -71,6 +71,13 @@ def type_string(  # ruff: ignore[too-many-arguments,too-many-positional-argument
         masked=[text] if secret else None,
     )
     autotest.query_isotovideo("backend_type_string", {"text": text, "max_interval": interval})
+    if wait_screen_change or wait_still_screen:
+        from os_autoinst import testapi_screen  # ruff: ignore[import-outside-top-level]
+
+        if wait_screen_change:
+            testapi_screen.wait_screen_change(timeout=float(wait_screen_change))
+        if wait_still_screen:
+            testapi_screen.wait_still_screen(float(wait_still_screen), timeout=timeout)
 
 
 def type_password(password: str | None = None, max_interval: int | None = None) -> None:
@@ -79,9 +86,9 @@ def type_password(password: str | None = None, max_interval: int | None = None) 
     type_string(value, max_interval=max_interval if max_interval is not None else 100, secret=True)
 
 
-def enter_cmd(cmd_str: str, max_interval: int | None = None) -> None:
+def enter_cmd(cmd_str: str, max_interval: int | None = None, **kwargs: object) -> None:
     """Type a command and finish it with a line feed."""
-    type_string(cmd_str, max_interval=max_interval, lf=True)
+    type_string(cmd_str, max_interval=max_interval, lf=True, **kwargs)  # type: ignore[arg-type]
 
 
 def wait_serial(regexp: object = None, *_args: object, **kwargs: object) -> object:
@@ -101,6 +108,7 @@ def wait_serial(regexp: object = None, *_args: object, **kwargs: object) -> obje
         cur = autotest.get_current_test()
         if cur:
             cur.record_serialresult(str(regexp), "ok", string, **kwargs)
+        log.fctres(f"{regexp}: ok")
         return string
     return None
 

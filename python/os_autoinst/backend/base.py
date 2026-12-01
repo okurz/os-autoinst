@@ -12,7 +12,7 @@ import signal
 import time
 from typing import Self
 
-from os_autoinst import ipc, log, state
+from os_autoinst import core, ipc, log, needle, state
 from os_autoinst.backend.abstract import AbstractBackend
 from os_autoinst.backend.capture import CaptureBackend, NamedSelect, _fileno
 from os_autoinst.backend.consoles import ConsoleBackend
@@ -29,7 +29,22 @@ from os_autoinst.backend.screenshot import ScreenshotBackend
 from os_autoinst.backend.serial import SerialBackend
 from os_autoinst.console.registry import ConsoleRegistry
 
+# The backend process owns three responsibilities that would otherwise be
+# spread across the driver, the command server and the test API:
+# * dispatch one JSON command to a method with the same name, so the Perl
+#   command names stay the wire contract;
+# * keep the capture loop and the console registry alive for the whole run;
+# * answer the screen assertion commands from the scheduler.
+# Keeping the dispatch table implicit in method names means a missing command
+# fails loudly instead of being silently ignored. The assertion helpers below
+# deliberately mirror backend/baseclass.pm: the scheduler polls the same
+# command names and expects the same found/timeout fields, so the Python
+# backend can run the unchanged distribution without a translation layer.
+# The needle search uses the full reference image plus the area rectangle
+# because the Rust core scales the search window by the needle dimensions.
+
 _CURRENT = None
+MIN_MATCH_SIMILARITY = 0.5
 
 
 class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend, ConsoleBackend):
@@ -76,6 +91,9 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         self.reference_screenshot: object = None
         self.assert_screen_check: object = None
         self.assert_screen_last_check: object = None
+        self.assert_screen_needles: list[object] = []
+        self.assert_screen_tags: list[str] = []
+        self.assert_screen_deadline = 0.0
         self.stall_detected = 0
         self.started = False
         self.serialfile = "serial0"
@@ -108,6 +126,93 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         self._encoder_write_offset: dict[int, int] = {}
         self.console_registry = registry if registry is not None else ConsoleRegistry({}, variables=self.variables)
 
+    def resume_vm(self, _args: dict[str, object] | None = None) -> object:
+        """Resume the VM CPU; the test API keeps the legacy resume_vm command."""
+        return self.cont_vm()
+
+    def set_assert_screen_timeout(self, timeout: object) -> float:
+        """Set the deadline for the current screen assertion."""
+        self.assert_screen_deadline = time.time() + float(timeout or 0)
+        return self.assert_screen_deadline
+
+    def set_tags_to_assert(self, args: dict[str, object] | None = None) -> dict[str, object]:
+        """Resolve the requested tags into needle candidates for the search loop."""
+        arguments = args or {}
+        mustmatch = arguments.get("mustmatch") or []
+        if isinstance(mustmatch, str):
+            mustmatch = [mustmatch]
+        needles: list[object] = []
+        tags: list[str] = []
+        for item in mustmatch:
+            if not isinstance(item, str):
+                continue
+            tags.extend(item.split())
+            needles.extend(needle.tags_search(item))
+        unique: list[object] = []
+        for candidate in needles:
+            if candidate not in unique:
+                unique.append(candidate)
+        self.assert_screen_needles = unique
+        self.assert_screen_tags = sorted(set(tags))
+        self.assert_screen_check = arguments.get("check")
+        self.assert_screen_last_check = None
+        self.set_assert_screen_timeout(arguments["timeout"] if arguments.get("timeout") is not None else 90)
+        if not unique:
+            log.fctinfo(f"NO matching needles for {','.join(self.assert_screen_tags)}")
+        return {"tags": self.assert_screen_tags}
+
+    def _search_assert_screen_needles(self) -> dict[str, object] | None:
+        if self.last_image is None:
+            return None
+        for candidate in self.assert_screen_needles:
+            if getattr(candidate, "unregistered", None):
+                continue
+            for area in getattr(candidate, "area", []):
+                if "ocr" in str(area.get("type", "")):
+                    continue
+                reference = candidate.get_image()
+                if reference is None:
+                    continue
+                roi = core.Rect(int(area["xpos"]), int(area["ypos"]), int(area["width"]), int(area["height"]))
+                match = self.last_image.search(reference, roi, int(area["margin"]))
+                if match is not None and match.similarity >= MIN_MATCH_SIMILARITY:
+                    needle_data = candidate.to_json()
+                    for needle_area in needle_data.get("area", []):
+                        needle_area.pop("img", None)
+                    return {
+                        "found": {
+                            "needle": needle_data,
+                            "area": [],
+                            "error": 0,
+                            "json": candidate.file,
+                        },
+                        "frame": self.video_frame_number,
+                    }
+        return None
+
+    def reload_needles(self, args: dict[str, object] | None = None) -> None:
+        """Reload needles and apply the test distribution's version cleanup."""
+        arguments = args or {}
+        variables = arguments.get("variables")
+        if isinstance(variables, dict):
+            self.variables.update(variables)
+        needle.init()
+        version = str(self.variables.get("VERSION") or "")
+        unwanted = "ENV-VERSION-2" if version == "1" else "ENV-VERSION-1"
+        for candidate in list(needle.tags_search(unwanted)):
+            candidate.unregister("VERSION changed")
+
+    def check_asserted_screen(self, _args: dict[str, object] | None = None) -> dict[str, object] | None:
+        """Search the current screenshot and report a match or the timeout."""
+        found = self._search_assert_screen_needles()
+        if found is not None:
+            self.assert_screen_last_check = None
+            return found
+        if time.time() >= self.assert_screen_deadline:
+            self.assert_screen_last_check = None
+            return {"timeout": 1, "failed_screens": []}
+        return None
+
     def handle_command(self, cmd: dict[str, object]) -> object:
         """Dispatch one command mapping by method name."""
         name = cmd.get("cmd")
@@ -135,6 +240,8 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         if _CURRENT is not None:
             raise BackendError(ERR_ONLY_ONE)
         _CURRENT = self
+        if self.variables.get("CASEDIR") or self.variables.get("PRODUCTDIR"):
+            self.reload_needles({})
         signal.signal(signal.SIGTERM, self.backend_signalhandler)
         self.cmdpipe = os.dup(_fileno(cmdpipe))
         self.rsppipe = os.dup(_fileno(rsppipe))

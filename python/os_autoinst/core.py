@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -44,6 +45,7 @@ def load(path: Path | None = None) -> ctypes.CDLL:
         "_Z10image_xresP5Image": ([ctypes.c_void_p], ctypes.c_long),
         "_Z10image_yresP5Image": ([ctypes.c_void_p], ctypes.c_long),
         "_Z13image_destroyP5Image": ([ctypes.c_void_p], None),
+        "_Z16image_similarityP5ImageS0_": ([ctypes.c_void_p, ctypes.c_void_p], ctypes.c_double),
         "_Z11image_scaleP5Imageii": ([ctypes.c_void_p, ctypes.c_int, ctypes.c_int], ctypes.c_void_p),
         "_Z12image_searchP5ImageS0_lllllRd": (
             [
@@ -152,6 +154,21 @@ class Image:
             return None
         values = ctypes.cast(found.start, ctypes.POINTER(ctypes.c_int))  # type: ignore[attr-defined]
         return Match(values[0], values[1], similarity.value)
+
+    def ppm_data(self) -> bytes:
+        """Return the image encoded as binary PPM."""
+        with tempfile.NamedTemporaryFile(suffix=".ppm", delete=False) as handle:
+            path = Path(handle.name)
+        try:
+            if not self.write(path):
+                return b""
+            return path.read_bytes()
+        finally:
+            path.unlink(missing_ok=True)
+
+    def similarity(self, other: Image) -> int:
+        """Return the tinycv similarity score against another image."""
+        return int(_call("_Z16image_similarityP5ImageS0_", self._pointer, other._pointer))
 
     def close(self) -> None:
         """Release the core image; safe on a half-built or already closed object."""

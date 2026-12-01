@@ -229,6 +229,15 @@ class BaseTest:
         self.details.append(detail)
         return detail
 
+    def record_serialresult(self, ref: str, res: str, string: str | None = None, **_args: object) -> None:
+        """Record one wait_serial result file matching basetest.pm."""
+        from os_autoinst import testapi  # ruff: ignore[import-outside-top-level]
+
+        if not testapi.is_serial_terminal():
+            self.take_screenshot()
+        output = f"# wait_serial expected: {ref}\n# Result:\n{string or ''}\n"
+        self.record_resultfile("wait_serial", output, result=res)
+
     def record_soft_failure_result(self, reason: str | None = None, **kwargs: object) -> None:
         """Record soft failure result file and increment dent count."""
         reason_text = reason or "(no reason specified)"

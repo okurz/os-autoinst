@@ -98,6 +98,23 @@ def get_var(key: str, default: object = None) -> object:
     return autoinst_vars.get_var(key, default)
 
 
+def set_distribution(distri: object = None) -> None:
+    """Register the distribution created by main.pm in the Python scheduler."""
+    from os_autoinst import autotest  # ruff: ignore[import-outside-top-level]
+
+    current = autotest.get_distri()
+    if isinstance(distri, dict):
+        current.init()
+    autotest.set_distri(current)
+
+
+def get_distribution() -> object:
+    """Return the distribution used by the Python scheduler."""
+    from os_autoinst import autotest  # ruff: ignore[import-outside-top-level]
+
+    return autotest.get_distri()
+
+
 def get_required_var(key: str) -> object:
     """Retrieve test variable, raising when unset."""
     val = autoinst_vars.get_var(key)
@@ -123,7 +140,8 @@ def set_var(
     if reload_needles:
         from os_autoinst import autotest  # ruff: ignore[import-outside-top-level]
 
-        autotest.query_isotovideo("backend_reload_needles", {})
+        autoinst_vars.save_vars()
+        autotest.query_isotovideo("backend_reload_needles", {"variables": autoinst_vars.to_dict()})
 
 
 def _split_list(value: object) -> list[str]:
@@ -148,14 +166,23 @@ def check_var_array(key: str, value: object) -> bool:
     return str(value) in items
 
 
-def autoinst_url(path: str = "") -> str:
-    """Return URL for worker HTTP asset server."""
-    host = autoinst_vars.get_var("WORKER_HOSTNAME") or "localhost"
-    instance = autoinst_vars.get_var("WORKER_INSTANCE") or "1"
-    port = int(instance) * 10 + 20002 + 1
-    token = autoinst_vars.get_var("JOBTOKEN") or ""
-    clean_path = path.lstrip("/")
-    return f"http://{host}:{port}/{token}/{clean_path}" if clean_path else f"http://{host}:{port}/{token}"
+def host_ip(**args: object) -> str:
+    """Return the address the SUT uses to reach the worker."""
+    inside_sut = args.get("inside_sut", 1)
+    if autoinst_vars.get_var("BACKEND") == "qemu" and inside_sut:
+        return str(autoinst_vars.get_var("QEMU_HOST_IP") or "10.0.2.2")
+    return str(autoinst_vars.get_var("WORKER_HOSTNAME") or "localhost")
+
+
+def autoinst_url(path: str = "", query: dict[str, object] | None = None, args: dict[str, object] | None = None) -> str:
+    """Return URL for the worker HTTP server as seen from the SUT."""
+    host = str(autoinst_vars.get_var("AUTOINST_URL_HOSTNAME") or host_ip(**(args or {})))
+    port = int(autoinst_vars.get_var("QEMUPORT") or 15222) + 1
+    token = str(autoinst_vars.get_var("JOBTOKEN") or "")
+    url = f"http://{host}:{port}/{token}{path}"
+    if query:
+        url += "?" + "&".join(f"{key}={value}" for key, value in sorted(query.items()))
+    return url
 
 
 def data_url(path: str = "") -> str:

@@ -16,6 +16,8 @@ TESTAPI_EXPORTS = (
     "set_password",
     "get_serialdev",
     "set_serialdev",
+    "get_distribution",
+    "set_distribution",
     "get_var",
     "get_required_var",
     "check_var",
@@ -128,6 +130,23 @@ FORWARDER_MODULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "distribution": ((), ()),
 }
 
+MODULE_METHODS: dict[str, tuple[str, ...]] = {
+    "distribution": (
+        "init",
+        "add_console",
+        "get_console",
+        "is_applicable",
+        "set_expected_serial_failures",
+        "set_expected_autoinst_failures",
+    ),
+}
+
+MODULE_EXTRA = {
+    "distribution": (
+        "sub new ($class, @args) { my $self = bless {}, $class; $self->init if $self->can('init'); return $self; }\n"
+    ),
+}
+
 TESTAPI_VARIABLES = (
     "\nour $realname;\nour $username;\nour $password;\nour $serialdev;\nour %cmd;\nour $distri;\n"
     "use constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"
@@ -150,6 +169,9 @@ TEMPLATE = textwrap.dedent(
     sub import ($class) {{
         strict->import;
         warnings->import;
+        my $caller = caller;
+        no strict 'refs';
+        *{{"${{caller}}::$_"}} = \\&{{"${{class}}::$_"}} for (@EXPORT, @EXPORT_OK);
     {refresh}}}
 
     sub _rpc ($func, @args) {{
@@ -169,10 +191,11 @@ TESTAPI_REFRESH = """        $realname = _rpc('get_realname');
     """
 
 
-def _subs(exports: tuple[str, ...], export_ok: tuple[str, ...]) -> str:
-    """Render one forwarding subroutine per exported name."""
-    names = list(exports) + list(export_ok)
-    return "\n".join(f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n" for name in names)
+def _subs(exports: tuple[str, ...], export_ok: tuple[str, ...], methods: tuple[str, ...] = ()) -> str:
+    """Render one forwarding subroutine per exported name or distribution method."""
+    subs = [f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n" for name in [*exports, *export_ok]]
+    subs.extend(f"sub {name} ($self, @args) {{ _rpc('{name}', @args) }}\n" for name in methods)
+    return "".join(subs)
 
 
 def render(module: str) -> str:
@@ -187,7 +210,7 @@ def render(module: str) -> str:
         exports=" ".join(exports),
         export_ok=" ".join(export_ok),
         refresh=TESTAPI_REFRESH if module == "testapi" else "",
-        subs=_subs(exports, export_ok),
+        subs=_subs(exports, export_ok, MODULE_METHODS.get(module, ())) + MODULE_EXTRA.get(module, ""),
     )
 
 

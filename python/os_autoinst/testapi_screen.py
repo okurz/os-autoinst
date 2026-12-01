@@ -99,6 +99,8 @@ def _check_or_assert(mustmatch: object, check: int, timeout: float, no_wait: int
             )
     if check:
         return None
+    if not failed and cur:
+        cur.record_screenfail(tags=tags, result="fail", overall="fail")
     msg = f"no candidate needle with tag(s) '{_tags_text(mustmatch)}' matched"
     raise RuntimeError(msg)
 
@@ -159,7 +161,19 @@ def wait_still_screen(
         "no_wait": int(no_wait),
     }
     rsp = autotest.query_isotovideo("backend_wait_still_screen", payload)
-    return rsp if isinstance(rsp, dict) else {}
+    result = rsp if isinstance(rsp, dict) else {}
+    stilltime_value = payload["stilltime"]
+    if result.get("timed_out"):
+        log.fctres(
+            f"wait_still_screen timed out after {result.get('elapsed')} seconds, "
+            f"last detected similarity is {result.get('sim')}"
+        )
+    else:
+        log.fctres(
+            f"detected same image for {float(stilltime_value):g} seconds ({result.get('elapsed')} s elapsed), "
+            f"last detected similarity is {result.get('sim')}"
+        )
+    return result
 
 
 def assert_still_screen(

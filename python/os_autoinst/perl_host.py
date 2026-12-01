@@ -31,18 +31,18 @@ RUNNER = textwrap.dedent(
 
     open(my $sock, "+<&=$ENV{OS_AUTOINST_PERL_HOST_FD}") or die "open socket: $!";
     $sock->autoflush(1);
+    my $coder = JSON::PP->new->allow_blessed;
 
     my %NAMED = map { $_ => 1 } qw(
       timeout no_wait max_interval wait_screen_change wait_still_screen similarity_level secret
       lf failok log_name public nocheck quiet output type_command proceed_on_failure check
       check_typing_cmd buffer_size no_regex record_output record_command capture_name
       internal_marker marker_pattern hold_duration button clicktime dclick mousehide point_id
-      stilltime interval allow_regex name run_args);
+      stilltime interval allow_regex name run_args reload_needles);
 
     sub _split_args (@args) {
         my $count = scalar @args;
-        for my $offset ($count % 2, 0) {
-            next if $offset > $count;
+        for my $offset (0 .. $count) {
             next if ($count - $offset) % 2;
             my $named_ok = 1;
             for (my $i = $offset; $i < $count; $i += 2) {
@@ -57,10 +57,18 @@ RUNNER = textwrap.dedent(
     }
 
     sub _roundtrip ($payload) {
-        print $sock JSON::PP->new->encode($payload) . "\n";
-        my $line = <$sock>;
-        die "os-autoinst host disconnected\n" unless defined $line;
-        return JSON::PP->new->decode($line);
+        print $sock $coder->encode($payload) . "\n";
+        while (my $line = <$sock>) {
+            my $msg = JSON::PP->new->decode($line);
+            if ($msg->{cmd}) {
+                my ($status, $message, $ret) = _handle_cmd($msg);
+                print $sock $coder->encode(
+                    {status => $status, message => $message, (defined $ret ? (ret => $ret) : ())}) . "\n";
+                next;
+            }
+            return $msg;
+        }
+        die "os-autoinst host disconnected\n";
     }
 
     sub rpc_call ($module, $func, $args) {
@@ -73,25 +81,76 @@ RUNNER = textwrap.dedent(
         return _roundtrip({cmd => 'loadtest', script => $script, args => $positional, named => $named});
     }
 
+    my %loaded_modules;
+
+    sub _load_perl_module ($script) {
+        return unless $script =~ m{\.pm$};
+        my $path;
+        for my $inc (@INC) {
+            my $candidate = "$inc/$script";
+            if (-e $candidate) {
+                $path = $candidate;
+                last;
+            }
+        }
+        die "Can't locate $script in \@INC\n" unless $path;
+        return if $loaded_modules{$path}++;
+        $script =~ m{(\w+)/([^/]+)\.pm$} or die "loadtest: script path '$script' does not match required pattern\n";
+        my $name = $2;
+        my $dir = $path;
+        $dir =~ s{/[^/]+$}{};
+        open my $fh, '<', $path or die "Unable to open $path: $!";
+        my $module = do { local $/; <$fh> };
+        close $fh;
+        my $vars = main::rpc_call('testapi', 'get_var', ['ENABLE_MODERN_PERL_FEATURES']);
+        my $strict = $vars->{ret} ? 'use Mojo::Base -strict, -signatures;' : '';
+        my $code = "package $name;\nuse lib '$dir';\n$strict\n# line 1 $path\n$module";
+        my $ok = eval $code;
+        die $@ unless $ok;
+        return 1;
+    }
+
+    package bmwqemu;
+    sub diag (@args) { main::rpc_call('testapi', 'diag', [@args]) }
+    package autotest;
+    sub loadtest ($script, @args) {
+        my ($positional, $named) = main::_split_args(@args);
+        main::_load_perl_module($script);
+        return main::_roundtrip({cmd => 'loadtest', script => $script, args => $positional, named => $named});
+    }
+    package main;
+
     my $run_args;
-    while (my $line = <$sock>) {
-        my $req = JSON::PP->new->decode($line);
+
+    sub _handle_cmd ($req) {
         my $status = 'ok';
         my $message;
+        my $ret;
         $run_args = $req->{run_args} if exists $req->{run_args};
         my $ok = eval {
             if ($req->{cmd} eq 'load_main') {
                 require $req->{path};
+                $ret = 1;
             }
             elsif ($req->{cmd} eq 'run_module') {
                 my $class = $req->{class};
-                my $test = $class->new();
-                $test->run($run_args);
+                my $test = $class->can('new') ? $class->new() : bless {}, $class;
+                $ret = defined $run_args ? $test->run($run_args) : $test->run();
+            }
+            elsif ($req->{cmd} eq 'test_flags') {
+                my $class = $req->{class};
+                my $test = $class->can('new') ? $class->new() : bless {}, $class;
+                $ret = $test->can('test_flags') ? $test->test_flags() : {};
+            }
+            elsif ($req->{cmd} eq 'is_applicable') {
+                my $class = $req->{class};
+                my $test = $class->can('new') ? $class->new() : bless {}, $class;
+                $ret = $test->can('is_applicable') ? $test->is_applicable() : 1;
             }
             elsif ($req->{cmd} eq 'post_fail_hook') {
                 my $class = $req->{class};
-                my $test = $class->new();
-                $test->post_fail_hook();
+                my $test = $class->can('new') ? $class->new() : bless {}, $class;
+                $ret = $test->can('post_fail_hook') ? $test->post_fail_hook() : 1;
             }
             else {
                 $status = 'unknown command';
@@ -103,7 +162,14 @@ RUNNER = textwrap.dedent(
             $status = 'error';
             $message = "$@";
         }
-        print $sock JSON::PP->new->encode({status => $status, message => $message}) . "\n";
+        return ($status, $message, $ret);
+    }
+
+    while (my $line = <$sock>) {
+        my $req = JSON::PP->new->decode($line);
+        my ($status, $message, $ret) = _handle_cmd($req);
+        print $sock $coder->encode(
+            {status => $status, message => $message, (defined $ret ? (ret => $ret) : ())}) . "\n";
     }
     """
 ).lstrip()
@@ -115,6 +181,17 @@ _DISPATCH_MODULES: dict[str, str] = {
     "basetest": "basetest",
     "distribution": "distribution",
 }
+
+
+def _json_safe(value: object) -> object:
+    """Convert host return values to JSON, dropping objects Perl cannot use."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    return None
 
 
 class PerlHost:
@@ -134,8 +211,9 @@ class PerlHost:
         paths = [forwarder_dir, str(Path(__file__).resolve().parents[1])]
         if self.casedir:
             paths.insert(1, str(self.casedir))
+            paths.insert(2, str(self.casedir / "lib"))
         if self.productdir:
-            paths.insert(2, str(self.productdir))
+            paths.insert(3, str(self.productdir))
         return paths
 
     def start(self) -> None:
@@ -175,6 +253,21 @@ class PerlHost:
         if target is None:
             msg = f"Can't locate {module}.pm in @INC"
             raise RuntimeError(msg)
+        if module == "distribution":
+            from os_autoinst import autotest  # ruff: ignore[import-outside-top-level]
+
+            target_object = autotest.get_distri()
+            fn = getattr(target_object, func, None)
+            if not callable(fn):
+                msg = f"Undefined subroutine &{module}::{func} called"
+                raise RuntimeError(msg)
+            try:
+                fn(*args, **(named or {}))
+            except RuntimeError as err:
+                if func == "add_console" and "Can't locate consoles/" in str(err):
+                    return None
+                raise
+            return None
         mod = importlib.import_module(f"os_autoinst.{target}")
         fn: Callable[..., object] | None = getattr(mod, func, None)
         if not callable(fn):
@@ -199,7 +292,7 @@ class PerlHost:
         if self.sock is None:
             message = ERR_NOT_STARTED
             raise RuntimeError(message)
-        self.sock.sendall((json.dumps(payload) + "\n").encode())
+        self.sock.sendall((json.dumps(_json_safe(payload)) + "\n").encode())
 
     def request(self, command: dict[str, object]) -> dict[str, object]:
         """Send one command and service interleaved RPC calls until it is answered."""
@@ -270,6 +363,16 @@ class PerlHost:
     def post_fail_hook(self, class_name: str) -> dict[str, object]:
         """Run post_fail_hook of one test module class in the Perl child."""
         return self.request({"cmd": "post_fail_hook", "class": class_name})
+
+    def test_flags(self, class_name: str) -> dict[str, object]:
+        """Return the test flags of one Perl test module."""
+        response = self.request({"cmd": "test_flags", "class": class_name})
+        flags = response.get("ret")
+        return flags if isinstance(flags, dict) else {}
+
+    def is_applicable(self, class_name: str) -> bool:
+        """Ask one Perl test module whether it applies to this job."""
+        return bool(self.request({"cmd": "is_applicable", "class": class_name}).get("ret"))
 
     def close(self) -> None:
         """Close the socket, stop the child and remove the generated forwarders."""

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Console selection and forwarding for the backend process."""
 
+from os_autoinst.backend.errors import LegacyConsoleError
+
 
 class ConsoleBackend:
     """Select consoles and forward input to the current screen."""
@@ -9,6 +11,14 @@ class ConsoleBackend:
     def select_console(self, args: dict[str, object]) -> dict[str, object]:
         """Select a console and make it the current screen."""
         name = args["testapi_console"]
+        try:
+            return self._activate_console(name)
+        except LegacyConsoleError:
+            raise
+        except Exception as err:  # ruff: ignore[blind-except]
+            return {"error": str(err)}
+
+    def _activate_console(self, name: str) -> dict[str, object]:
         selected = self.console(name)
         result = self.console_registry.select(name)
         if "error" in result:

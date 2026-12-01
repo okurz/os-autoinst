@@ -27,6 +27,7 @@ sub _collect_orphan ($session, $p, @) {
 sub new ($class, $name) {
     my $self = $class->SUPER::new({class => $class});
     $self->{backend_name} = $name;
+    $self->{backend} = $self;
     session->on(collected_orphan => \&_collect_orphan);
     $self->start();
     return $self;
@@ -58,6 +59,7 @@ sub _exec_python ($self, $process) {
     _clear_cloexec($rsp_out);
     $ENV{OS_AUTOINST_BACKEND_CMDPIPE} = fileno $cmd_in;
     $ENV{OS_AUTOINST_BACKEND_RSPPIPE} = fileno $rsp_out;
+    $ENV{OS_AUTOINST_IMPL_CONSOLE_SUT} //= 'python' if $self->{backend_name} eq 'qemu';
     my $pythonpath = "$bmwqemu::topdir/python";
     $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
     backend::python_driver_child::exec_python(_python_code());
@@ -88,6 +90,14 @@ sub start ($self) {
 }
 
 sub extract_assets ($self, @args) { $self->{backend}->do_extract_assets(@args) }
+
+sub do_extract_assets ($self, $args) { $self->_send_json({cmd => 'do_extract_assets', arguments => $args}) }
+
+sub read_serial ($self, $position) {
+    my $rsp = $self->_send_json({cmd => 'read_serial', arguments => $position});
+    return @$rsp if ref $rsp eq 'ARRAY';
+    return ('', $position // 0);
+}
 
 sub process ($self) { $self->{backend_process} }
 

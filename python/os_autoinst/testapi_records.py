@@ -59,10 +59,10 @@ def ensure_installed(*args: str) -> None:
 
 
 def save_tmp_file(filename: str, content: str) -> str:
-    """Save temporary file under worker testresults folder."""
-    from os_autoinst.basetest import result_dir  # ruff: ignore[import-outside-top-level]
+    """Save a temporary file under the command server's hashed name."""
+    from os_autoinst.testapi_vars import hashed_string  # ruff: ignore[import-outside-top-level]
 
-    path = result_dir() / filename
+    path = Path(hashed_string(filename))
     path.write_text(content, encoding="utf-8")
     return str(path)
 
