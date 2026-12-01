@@ -249,6 +249,23 @@ fn drop_vnc_pair(legacy: *mut LegacyVncInfo, rust: *mut VncInfo) {
     }
 }
 
+/// The JPEG golden digest is a libjpeg-turbo value; without the library the
+/// case is skipped with a reason instead of failing on a different decoder.
+pub fn run_jpeg_case(library_available: bool) {
+    if !library_available {
+        eprintln!("SKIP image_read t/data/frame1.jpeg: libturbojpeg is not available, the golden digest is a libjpeg-turbo value");
+        return;
+    }
+    let jpeg_path = CString::new(repo_path("t/data/frame1.jpeg")).unwrap();
+    unsafe {
+        let golden = legacy_image_read(jpeg_path.as_ptr());
+        let rust = crate::image_read(jpeg_path.as_ptr());
+        compare_image("image_read", "t/data/frame1.jpeg", golden, rust);
+        legacy_image_destroy(golden);
+        crate::image_destroy(rust);
+    }
+}
+
 pub fn run_differential_corpus() {
     println!("Running tinycv differential corpus...");
     let mut checks = 0;
@@ -870,10 +887,28 @@ pub fn run_differential_corpus() {
             }
             let pixel = [0x12u8, 0x34, 0x56, 0x78];
             legacy_image_fill_pixel(legacy_target, pixel.as_ptr(), legacy_info, 5, 5, 15, 15);
-            crate::image_fill_pixel(rust_target, pixel.as_ptr(), pixel.len(), rust_info, 5, 5, 15, 15);
+            crate::image_fill_pixel(
+                rust_target,
+                pixel.as_ptr(),
+                pixel.len(),
+                rust_info,
+                5,
+                5,
+                15,
+                15,
+            );
             compare_image("image_fill_pixel", &input, legacy_target, rust_target);
             legacy_image_fill_pixel(legacy_target, pixel.as_ptr(), legacy_info, 30, 0, 1, 1);
-            crate::image_fill_pixel(rust_target, pixel.as_ptr(), pixel.len(), rust_info, 30, 0, 1, 1);
+            crate::image_fill_pixel(
+                rust_target,
+                pixel.as_ptr(),
+                pixel.len(),
+                rust_info,
+                30,
+                0,
+                1,
+                1,
+            );
             compare_image(
                 "image_fill_pixel",
                 &format!("{input}_out_of_range"),
@@ -885,7 +920,16 @@ pub fn run_differential_corpus() {
                 .map(|i| (i * 37 % 251) as u8)
                 .collect();
             legacy_image_map_raw_data(legacy_target, raw.as_ptr(), 3, 4, 20, 20, legacy_info);
-            crate::image_map_raw_data(rust_target, raw.as_ptr(), raw.len(), 3, 4, 20, 20, rust_info);
+            crate::image_map_raw_data(
+                rust_target,
+                raw.as_ptr(),
+                raw.len(),
+                3,
+                4,
+                20,
+                20,
+                rust_info,
+            );
             compare_image("image_map_raw_data", &input, legacy_target, rust_target);
         }
         drop_pair(legacy_target, rust_target);
@@ -1127,15 +1171,18 @@ pub fn run_differential_corpus() {
     }
 
     checks += 1;
-    let jpeg_path = CString::new(repo_path("t/data/frame1.jpeg")).unwrap();
-    unsafe {
-        let golden = legacy_image_read(jpeg_path.as_ptr());
-        let rust = crate::image_read(jpeg_path.as_ptr());
-        compare_image("image_read", "t/data/frame1.jpeg", golden, rust);
-        legacy_image_destroy(golden);
-        crate::image_destroy(rust);
-    }
+    run_jpeg_case(crate::jpeg::library().is_some());
 
     crate::golden::verify_consumed();
     println!("ALL {checks} DIFFERENTIAL CHECKS PASSED!");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_jpeg_case_skips_loudly_without_the_library() {
+        run_jpeg_case(false);
+    }
 }

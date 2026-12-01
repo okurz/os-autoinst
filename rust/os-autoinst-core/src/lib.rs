@@ -369,7 +369,12 @@ pub unsafe extern "C" fn image_map_raw_data(
     height: c_uint,
     info: *mut VncInfo,
 ) -> c_int {
-    let needed = (width * height * (*info).bytes_per_pixel()) as usize;
+    let needed = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul((*info).bytes_per_pixel() as usize));
+    let Some(needed) = needed else {
+        return -1;
+    };
     if data_len < needed {
         return -1;
     }
@@ -1043,8 +1048,40 @@ mod abi_tests {
             let image = image_new(4, 4);
             let info = image_vncinfo(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
             let short = [0u8; 4];
-            assert_eq!(image_map_raw_data(image, short.as_ptr(), short.len(), 0, 0, 4, 4, info), -1);
-            assert_eq!(image_fill_pixel(image, short.as_ptr(), 0, info, 0, 0, 1, 1), -1);
+            assert_eq!(
+                image_map_raw_data(image, short.as_ptr(), short.len(), 0, 0, 4, 4, info),
+                -1
+            );
+            assert_eq!(
+                image_map_raw_data(
+                    image,
+                    short.as_ptr(),
+                    short.len(),
+                    0,
+                    0,
+                    65_536,
+                    65_536,
+                    info
+                ),
+                -1
+            );
+            assert_eq!(
+                image_map_raw_data(
+                    image,
+                    short.as_ptr(),
+                    short.len(),
+                    0,
+                    0,
+                    c_uint::MAX,
+                    c_uint::MAX,
+                    info
+                ),
+                -1
+            );
+            assert_eq!(
+                image_fill_pixel(image, short.as_ptr(), 0, info, 0, 0, 1, 1),
+                -1
+            );
             assert_eq!(image_map_raw_data_rgb555(image, short.as_ptr(), 0), -1);
             assert_eq!(image_map_raw_data_uyvy(image, short.as_ptr(), 0), -1);
             let (mut b, mut g, mut r) = (1, 1, 1);

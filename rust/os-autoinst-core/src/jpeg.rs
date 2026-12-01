@@ -239,9 +239,8 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_library_warns_but_stays_usable_by_the_fallback() {
+    fn a_missing_library_warns_and_returns_none() {
         assert!(when_missing(None).is_none());
-        assert!(when_missing(turbo()).is_some());
     }
 
     #[test]

@@ -69,6 +69,7 @@ targets:
 
 build_base_requires:
   gcc-c++:
+  libturbojpeg0:
   perl(Pod::Html):
   pkg-config:
   pkgconfig(fftw3):
@@ -202,6 +203,7 @@ test_requires:
 
 main_requires:
   git-core:
+  libturbojpeg0:
   openssh-clients:
   perl(Cwd):
   perl(B::Deparse):
