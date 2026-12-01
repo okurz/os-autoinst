@@ -87,6 +87,8 @@ def test_parse_option_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cli._parse_args(["-debug=1"])[2] == "Option --debug does not take an argument"
     assert cli._parse_args(["--workdir"])[2] == "Missing value for --workdir"
     assert cli._parse_args(["--color"])[2] == "Missing value for --color"
+    assert cli._parse_args(["--workdir="])[2] == "Missing value for --workdir"
+    assert cli._parse_args(["--color="])[2] == "Missing value for --color"
     assert cli._resolve_option("nope", 1) == (None, "Unknown option: -nope")
     monkeypatch.setattr(cli, "LONG_OPTIONS", ("debug", "debugger"))
     assert cli._resolve_option("debu", 2) == (None, "Option --debu is ambiguous (debug, debugger)")
@@ -136,6 +138,9 @@ def test_resolve_component_registry() -> None:
     assert registry["BACKEND"] == "python"
     assert registry["SND2PNG"] == "rust"
     assert registry["CUSTOM"] == "rust"
+    variables = {"OS_AUTOINST_IMPL_SND2PNG": "rust"}
+    cli.resolve_component_registry(["OS_AUTOINST_IMPL_AUTOTEST=python"], env={}, variables=variables)
+    assert "OS_AUTOINST_IMPL_AUTOTEST" not in variables
     with pytest.raises(cli.ComponentRegistryError, match="Invalid implementation for OS_AUTOINST_IMPL_DEBUGVIEWER"):
         cli.resolve_component_registry([], env={}, variables={"OS_AUTOINST_IMPL_DEBUGVIEWER": "rust"})
     with pytest.raises(cli.ComponentRegistryError, match="Invalid implementation for OS_AUTOINST_IMPL_BACKEND"):
@@ -164,5 +169,36 @@ def test_python_stack_selected() -> None:
 
 def test_exec_legacy_missing_script(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cli, "_root", lambda: tmp_path)
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: None)
+    monkeypatch.delenv("OS_AUTOINST_LEGACY_ISOTOVIDEO", raising=False)
     with pytest.raises(RuntimeError, match="legacy isotovideo script not found"):
         cli._exec_legacy([])
+
+
+def test_exec_legacy_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    script = tmp_path / "legacy-isotovideo"
+    script.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        cli.subprocess, "run", lambda command, check: calls.append(command) or type("P", (), {"returncode": 7})()
+    )
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("OS_AUTOINST_LEGACY_ISOTOVIDEO", str(script))
+    monkeypatch.setenv("PERL", "/custom/perl")
+    assert cli._exec_legacy(["--version"]) == 7
+    assert calls == [["/custom/perl", str(script), "--version"]]
+
+
+def test_exec_legacy_which_fallback(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    script = tmp_path / "installed-isotovideo"
+    script.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cli, "_root", lambda: tmp_path / "missing")
+    monkeypatch.setattr(
+        cli.subprocess, "run", lambda command, check: calls.append(command) or type("P", (), {"returncode": 5})()
+    )
+    monkeypatch.setattr(cli.shutil, "which", lambda name: str(script) if name == "isotovideo" else None)
+    monkeypatch.delenv("OS_AUTOINST_LEGACY_ISOTOVIDEO", raising=False)
+    monkeypatch.setenv("PERL", "")
+    assert cli._exec_legacy([]) == 5
+    assert calls == [["/usr/bin/perl", str(script)]]

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, cast
 
 from os_autoinst import vars as runtime_vars
 from os_autoinst.commands_protocol import INTERFACE_VERSION
+from os_autoinst.isotovideo.exceptions import SignalExit
 
 if TYPE_CHECKING:
     from os_autoinst.isotovideo.runner import Runner
@@ -109,6 +110,8 @@ def _parse_option(arg: str, argv: list[str], index: int, options: dict[str, obje
             value, index, error = _take_value(argv, index, f"--{resolved}")
             if error:
                 return index, error
+        elif not value:
+            return index, f"Missing value for --{resolved}"
         options[key] = value
         return index, None
     if separator:
@@ -164,7 +167,7 @@ def resolve_component_registry(
 ) -> dict[str, str]:
     """Validate and return the implementation selected for every component."""
     source_env = os.environ if env is None else env
-    source_vars = runtime_vars.to_dict() if variables is None else variables
+    source_vars = dict(runtime_vars.to_dict() if variables is None else variables)
     for arg in args or []:
         match = PARAM_RE.match(arg)
         if match:
@@ -194,14 +197,20 @@ def _python_stack_selected(registry: dict[str, str]) -> bool:
 
 
 def _exec_legacy(argv: list[str]) -> int:
-    candidate = _root() / "script" / "isotovideo"
-    if not candidate.is_file():
-        msg = "legacy isotovideo script not found"
-        raise RuntimeError(msg)
-    perl = shutil.which("perl") or "/usr/bin/perl"
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-        [perl, str(candidate), *argv], check=False
-    ).returncode
+    override = os.environ.get("OS_AUTOINST_LEGACY_ISOTOVIDEO")
+    candidates = [Path(override)] if override else []
+    candidates.append(_root() / "script" / "isotovideo")
+    installed = shutil.which("isotovideo")
+    if installed:
+        candidates.append(Path(installed))
+    for candidate in candidates:
+        if candidate.is_file():
+            perl = os.environ.get("PERL") or shutil.which("perl") or "/usr/bin/perl"
+            return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+                [perl, str(candidate), *argv], check=False
+            ).returncode
+    msg = "legacy isotovideo script not found"
+    raise RuntimeError(msg)
 
 
 def _handle_shutdown(runner: Runner, code: int) -> int:
@@ -256,11 +265,12 @@ def _run(
     if options["version"]:
         sys.stdout.write(_version_string() + "\n")
         return EXIT_STATUS_OK, False
-    runtime_vars.load_vars()
-    registry = resolve_component_registry(params)
-    if not _python_stack_selected(registry):
+    initial_registry = resolve_component_registry(params, variables={})
+    if not _python_stack_selected(initial_registry):
         return _exec_legacy(arguments), True
     _apply_environment(options)
+    runtime_vars.load_vars()
+    registry = resolve_component_registry(params)
     from os_autoinst import autotest, log  # ruff: ignore[import-outside-top-level]
     from os_autoinst.isotovideo import runner as runner_module  # ruff: ignore[import-outside-top-level]
     from os_autoinst.isotovideo import utils  # ruff: ignore[import-outside-top-level]
@@ -288,9 +298,13 @@ def main(argv: list[str] | None = None) -> int:
     holder: list[Runner | None] = [None]
     code = EXIT_STATUS_ERR
     handed_off = False
+    signal_exited = False
     try:
         options, params, error = _parse_args(arguments)
         code, handed_off = _run(options, params, error, arguments, holder)
+    except SignalExit as err:
+        code = int(err.code or EXIT_STATUS_ERR)
+        signal_exited = True
     except SystemExit as err:
         code = int(err.code or 0) if isinstance(err.code, int) else EXIT_STATUS_ERR
     except Exception as err:  # ruff: ignore[blind-except]
@@ -300,8 +314,9 @@ def main(argv: list[str] | None = None) -> int:
         state.serialize_state("isotovideo", str(err))
         code = EXIT_STATUS_ERR
     finally:
-        if holder[0] is not None:
-            _cleanup_runner(holder[0])
-        if not handed_off:
-            _print_exit(code)
+        if not signal_exited:
+            if holder[0] is not None:
+                _cleanup_runner(holder[0])
+            if not handed_off:
+                _print_exit(code)
     return code

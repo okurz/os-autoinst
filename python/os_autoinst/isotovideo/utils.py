@@ -523,12 +523,30 @@ def load_test_schedule() -> None:
         raise SystemExit(0)
 
 
+def _debugviewer_path(root: Path | None = None) -> str | None:
+    """Return the first existing debugviewer executable, like ``$topdir/debugviewer``."""
+    base = root or Path(__file__).resolve().parents[3]
+    candidates = [base / "debugviewer", base / "debugviewer" / "debugviewer"]
+    data_dir = os.environ.get("OS_AUTOINST_DATA_DIR")
+    if data_dir:
+        candidates.insert(0, Path(data_dir) / "debugviewer")
+    found = shutil.which("debugviewer")
+    if found:
+        candidates.append(Path(found))
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 def spawn_debuggers() -> None:
     """Start optional debugging viewers configured through the environment."""
     tools: list[list[str]] = []
     if os.environ.get("RUN_VNCVIEWER"):
         tools.append(["vncviewer", "-viewonly", "-shared", f"localhost:{runtime_vars.get_var('VNC')}"])
     if os.environ.get("RUN_DEBUGVIEWER"):
-        tools.append([str(Path(__file__).resolve().parents[2] / "debugviewer"), "qemuscreenshot/last.png"])
+        executable = _debugviewer_path()
+        if executable:
+            tools.append([executable, "qemuscreenshot/last.png"])
     for tool in tools:
         subprocess.run(tool, check=False)  # ruff: ignore[subprocess-without-shell-equals-true]

@@ -18,6 +18,7 @@ from typing import cast
 from os_autoinst import autotest, commands, ipc, log, needle, state, testapi
 from os_autoinst import vars as runtime_vars
 from os_autoinst.isotovideo import command_handler, driver, utils
+from os_autoinst.isotovideo.exceptions import SignalExit
 
 EXIT_STATUS_OK = 0
 EXIT_STATUS_ERR = 1
@@ -179,7 +180,7 @@ class Runner:
             self.backend.stop()
         self.stop_commands(f"received signal {sig}")
         self.stop_autotest()
-        raise SystemExit(EXIT_STATUS_ERR)
+        raise SignalExit(EXIT_STATUS_ERR)
 
     def setup_signal_handler(self) -> None:
         """Install the TERM, INT and HUP handlers."""

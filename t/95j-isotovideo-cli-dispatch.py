@@ -327,8 +327,8 @@ def test_main_signal_path(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
     monkeypatch.setattr(runner_module, "Runner", lambda: SignalRunner(backend=backend))
     monkeypatch.setattr(autotest, "close_perl_host", lambda: None)
     assert cli.main([]) == 1
-    assert backend.stopped == 2
-    assert "EXIT 1" in capsys.readouterr().out
+    assert backend.stopped == 1
+    assert "EXIT" not in capsys.readouterr().out
 
 
 def test_main_schedule_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -348,6 +348,32 @@ def test_main_schedule_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     monkeypatch.setattr(utils, "load_test_schedule", fail_schedule)
     assert cli.main([f"--workdir={tmp_path}", "casedir=/cases"]) == 1
     assert serialized == [("isotovideo", "schedule broken")]
+
+
+def test_main_ignores_launch_dir_vars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = tmp_path / "launch"
+    workdir = tmp_path / "work"
+    launch.mkdir()
+    workdir.mkdir()
+    (launch / "vars.json").write_text(
+        '{"TESTS": "stray", "CASEDIR": "/stray", "OS_AUTOINST_IMPL_ISOTOVIDEO": "python"}', encoding="utf-8"
+    )
+    monkeypatch.chdir(launch)
+    _python_env(monkeypatch)
+    monkeypatch.delenv("RUN_VNCVIEWER", raising=False)
+    monkeypatch.delenv("RUN_DEBUGVIEWER", raising=False)
+    casedir = Path(__file__).resolve().parents[1] / "t" / "data" / "tests"
+    args = [
+        "--workdir",
+        str(workdir),
+        f"casedir={casedir}",
+        "backend=null",
+        "schedule=tests/noop",
+        f"qemuport={_free_port()}",
+    ]
+    assert cli.main(args) == 0
+    assert vars.get_var("TESTS") is None
+    assert vars.get_var("CASEDIR") == str(casedir)
 
 
 def test_main_module_entry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -377,7 +403,17 @@ def test_cli_python_stack_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
     port = _free_port()
     _python_env(monkeypatch)
     monkeypatch.delenv("RUN_VNCVIEWER", raising=False)
-    monkeypatch.delenv("RUN_DEBUGVIEWER", raising=False)
+    monkeypatch.setenv("RUN_DEBUGVIEWER", "1")
+    spawned: list[list[str]] = []
+    real_run = utils.subprocess.run
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        if command and str(command[0]).endswith("debugviewer"):
+            spawned.append(command)
+            return utils.subprocess.CompletedProcess(command, 0)
+        return real_run(command, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(utils.subprocess, "run", fake_run)
     args = [
         "--workdir",
         str(tmp_path),
@@ -389,3 +425,5 @@ def test_cli_python_stack_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert cli.main(args) == 0
     assert (tmp_path / "os-autoinst.pid").is_file()
     assert (tmp_path / "testresults" / "result-noop.json").is_file()
+    assert spawned
+    assert Path(spawned[0][0]).is_file()
