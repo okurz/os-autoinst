@@ -135,10 +135,10 @@ subtest 'VNC colour map and raw data mappers' => sub {
     is_deeply [$image->get_pixel(1, 1)], [1, 2, 3], 'ZRLE solid tile written';
 
     my $ast2100 = pack 'C*', 0, 0, 0, 0;
-    my $error = '';
-    stderr_like { eval { $image->map_raw_data_ast2100($ast2100, length $ast2100) } or $error = $@ }
+    stderr_like {
+        lives_ok { $image->map_raw_data_ast2100($ast2100, length $ast2100) } 'ast2100 header rejected without dying';
+    }
     qr/unsupported quality settings: subsamp 0/, 'ast2100 header rejected with the decoder diagnostic';
-    is $error, '', 'ast2100 header rejected without dying';
 };
 
 subtest 'socket helpers' => sub {
