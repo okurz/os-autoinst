@@ -274,10 +274,11 @@ package_gates() {
         s4-svirt)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/22-svirt.t t/29-backend-svirt.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/svirt.py,python/os_autoinst/console/ssh_screen.py,python/os_autoinst/console/ssh_virtsh.py,python/os_autoinst/console/console_proxy.py,python/os_autoinst/console/registry.py" \
+            perl_tests "t/22-svirt.t t/29-backend-svirt.t t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-ssh_virtsh_sut.t t/32-console_proxy.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/svirt.py,python/os_autoinst/backend/svirt_ssh.py,python/os_autoinst/backend/svirt_commands.py,python/os_autoinst/backend/svirt_vm.py,python/os_autoinst/console/ssh_screen.py,python/os_autoinst/console/serial_terminal.py,python/os_autoinst/console/ssh_virtsh.py,python/os_autoinst/console/virsh_commands.py,python/os_autoinst/console/virsh_domain_xml.py,python/os_autoinst/console/virsh_errors.py,python/os_autoinst/console/virsh_lifecycle.py,python/os_autoinst/console/console_proxy.py,python/os_autoinst/console/registry.py" \
                 t/81-console-registry.py t/85-ssh-screen.py t/85a-console-proxy.py \
-                t/86-ssh-virtsh.py t/87-backend-svirt.py
+                t/86-ssh-virtsh.py t/86a-ssh-virtsh-xml.py t/86b-ssh-virtsh-lifecycle.py \
+                t/87-backend-svirt.py t/87a-svirt-ssh.py t/87b-svirt-commands.py t/87c-svirt-vm.py
             ;;
         s4-generalhw)
             style_gates || return 1
