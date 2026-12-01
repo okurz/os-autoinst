@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.17.0)
-project(os-autoinst CXX)
+project(os-autoinst LANGUAGES NONE)
 
 # list non-C++ source files
 set(DOC_FILES
@@ -145,13 +145,7 @@ set(OS_AUTOINST_DOC_DIR "${CMAKE_INSTALL_DATAROOTDIR}/doc/packages/os-autoinst"
 set(SYSTEMD_SERVICE_DIR "lib/systemd/system"
     CACHE STRING "directory to install systemd service files to")
 
-# common dependency lookup
 set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake;${CMAKE_MODULE_PATH}")
-include(pkg-config)
-find_package(OpenCV REQUIRED)
-
-# configure flags regarding warnings
-include(warnings)
 
 # build and install tools/libraries in sub directories
 add_subdirectory(ppmclibs)
@@ -168,8 +162,7 @@ set(RUST_RELEASE_DIR "${RUST_TARGET_DIR}/release")
 add_custom_target(
     rust-tools ALL
     COMMENT "Building Rust leaf tools"
-    # only the binaries: the image core links the C++ compatibility shim and is built by
-    # the tinycv target in ppmclibs, which owns that dependency
+    # only the binaries: the image core is built by the tinycv target in ppmclibs
     COMMAND "${CARGO_PATH}" build --release --bins --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" --target-dir "${RUST_TARGET_DIR}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     BYPRODUCTS "${RUST_RELEASE_DIR}/videoencoder" "${RUST_RELEASE_DIR}/snd2png"
@@ -220,10 +213,8 @@ add_custom_target(
     COMMENT "Symlinking created executables into source directory"
     COMMAND chmod +x "${DEBUGVIEWER_LAUNCHER}"
     COMMAND mkdir -p "${CMAKE_CURRENT_SOURCE_DIR}/debugviewer"
-    COMMAND mkdir -p "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/arch/auto/tinycv"
     COMMAND mkdir -p "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/lib"
     COMMAND ln -fs "../../tinycv.pm" "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/lib/tinycv.pm"
-    COMMAND ln -fs $<TARGET_FILE:tinycv> "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/arch/auto/tinycv/tinycv.so"
     ${OUT_OF_SOURCE_TREE_BUILD_COMMANDS}
 )
 add_dependencies(symlinks rust-tools tinycv)
