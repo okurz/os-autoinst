@@ -1,5 +1,35 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Parity notes for the checkout helpers:
+# The Perl helpers shell out to git and treat every non-zero status as a
+# failed step, so the Python helpers return (returncode, combined output)
+# and only the callback decides whether a failure is fatal. The clone path
+# first tries the requested branch, then the default branch plus a manual
+# fetch, then increasingly deep fetches; that order is why the fallback
+# helpers stay separate instead of one large conditional.
+# The cache keeps a JSON index next to the bare repositories. Entries are
+# dropped when their directory disappeared so a removed cache cannot keep
+# the limit permanently exceeded. The lock is taken on the index file and
+# on each repository, matching the Perl flock scope.
+# Wheels are cloned through the same checkout function as test cases so a
+# wheel can carry a branch fragment and inherits the retry policy.
+# Generated assets are only collected when the backend is qemu or
+# generalhw, and force publish always wins over the completed flag because
+# openQA asks for those assets even in failed jobs.
+# Loading the schedule keeps the Perl search order: product directory,
+# then the nested products directory, then CASEDIR for a relative product
+# directory. main.pm runs in the Perl host because the distribution and
+# test modules are still Perl; SCHEDULE loads modules directly.
+# Every checkout failure is wrapped so the state file names the tests
+# component and the original message survives in the raised error.
+# Git command strings keep the Perl quoting because the same commands are
+# used in both implementations and the surrounding diagnostics are
+# compared during migration. Temp directories and retry intervals use the
+# variables documented for the Perl code, with the same defaults.
+# Asset extraction reports a failed backend but keeps processing the other
+# assets, because one missing disk must not hide the rest of the job.
+# Spawned viewers are best effort: a missing vncviewer only affects the
+# local developer session and never the test result.
 """Git checkout, wheels and asset helpers ported from ``OpenQA/Isotovideo/Utils.pm``."""
 
 from __future__ import annotations

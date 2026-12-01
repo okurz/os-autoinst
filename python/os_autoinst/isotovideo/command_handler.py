@@ -1,5 +1,15 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
+# The Perl handler is a Mojo event emitter with a local command token.
+# Every handler below mirrors the Perl argument names and reply fields.
+# Tokens are restored around each dispatch so an interleaved reply keeps
+# the token of the command that asked for it. A postponed command carries
+# the token of the command that paused, which is why the reply path swaps
+# the active token instead of reading the newest command. The status file
+# is canonical and pretty because openQA reads it while a job is paused.
+# Backend traffic goes through the driver protocol so no handler reaches
+# into a backend object. Screen assertions keep their tags and timeout
+# between polls so the runner can call check_asserted_screen in its loop.
 """Command loop of isotovideo, ported from ``OpenQA/Isotovideo/CommandHandler.pm``."""
 
 from __future__ import annotations

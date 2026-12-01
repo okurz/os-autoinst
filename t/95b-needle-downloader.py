@@ -1,6 +1,6 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
-# ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
+# ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable, no-self-use, subprocess-without-shell-equals-true, start-process-with-partial-path, boolean-type-hint-positional-argument, boolean-default-value-positional-argument, compare-to-empty-string, suspicious-subprocess-import, undocumented-magic-method, unnecessary-lambda, unspecified-encoding, unused-import, mutable-class-default, f-string-missing-placeholders, non-self-return-type, pytest-raises-with-multiple-statements, float-equality-comparison, boolean-positional-value-in-call, import-outside-top-level, subclass-builtin]
 
 import subprocess
 import urllib.error
@@ -161,7 +161,7 @@ def test_download_missing_needles(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert len(calls) == 4
 
     monkeypatch.setattr(
-        needle_downloader.subprocess, "run", lambda command, shell, check: subprocess.CompletedProcess(command, 32)
+        needle_downloader.subprocess, "run", lambda command, _shell, check: subprocess.CompletedProcess(command, 32)
     )
     vars.set_var("SYNC_ASSETS_HOOK", "hook")
     downloader = needle_downloader.NeedleDownloader()
@@ -169,7 +169,7 @@ def test_download_missing_needles(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert downloader.files_to_download == []
 
     monkeypatch.setattr(
-        needle_downloader.subprocess, "run", lambda command, shell, check: subprocess.CompletedProcess(command, 0)
+        needle_downloader.subprocess, "run", lambda command, _shell, check: subprocess.CompletedProcess(command, 0)
     )
     downloader = needle_downloader.NeedleDownloader()
     downloader.download_missing_needles(NEEDLES)

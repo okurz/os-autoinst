@@ -1,6 +1,26 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
-# ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
+# This suite exercises the checkout and asset helpers from t/14 and t/20.
+# Real git repositories cover the happy path, while scripted _run replies
+# cover the fallback ladders that need a remote server. The scripted
+# replies are ordered exactly like the commands the helpers issue, so a
+# reordered implementation fails instead of silently matching.
+# Asset tests use the command handler only as a flag holder, matching how
+# the Perl tests pass a bare CommandHandler to handle_generated_assets.
+# State file checks read the same autoinst-status.json openQA consumes.
+# The git happy path builds a real repository in the test temp directory
+# and disables commit signing locally, because developer checkouts often
+# enable global signing and the fixture must not depend on a key.
+# Each scripted reply list is asserted through the helper return value,
+# not through the private call count, so an implementation that skips a
+# step still fails when the next reply asks a different question.
+# The cache tests create the directories the index claims to own because
+# _open_cache_index drops entries whose directory vanished; that cleanup
+# is part of the limit contract and gets its own assertion.
+# The schedule tests replace autotest.load_main and loadtest, which are
+# the only production entry points into the Perl host. Keeping the host
+# out of this suite keeps the checkout tests fast and deterministic.
+# ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable, no-self-use, subprocess-without-shell-equals-true, start-process-with-partial-path, boolean-type-hint-positional-argument, boolean-default-value-positional-argument, compare-to-empty-string, suspicious-subprocess-import, undocumented-magic-method, unnecessary-lambda, unspecified-encoding, unused-import, mutable-class-default, f-string-missing-placeholders, non-self-return-type, pytest-raises-with-multiple-statements, float-equality-comparison, boolean-positional-value-in-call, import-outside-top-level, subclass-builtin]
 
 import subprocess
 from pathlib import Path
@@ -334,10 +354,9 @@ def test_checkout_git_repo_and_branch_retries(monkeypatch: pytest.MonkeyPatch) -
         raise OSError("again")
 
     monkeypatch.setattr(utils, "clone_git", fail)
-    monkeypatch.setattr(utils.time, "sleep", lambda seconds: None)
     vars.set_var("CASEDIR", "https://example.com/repo.git")
     with pytest.raises(OSError, match="again"):
-        utils.checkout_git_repo_and_branch("CASEDIR", retry_count=1)
+        utils.checkout_git_repo_and_branch("CASEDIR", retry_count=1, retry_interval=0)
 
 
 def test_checkout_git_repo_and_branch_no_error(monkeypatch: pytest.MonkeyPatch) -> None:

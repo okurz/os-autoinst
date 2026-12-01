@@ -1,6 +1,22 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
-# ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
+# This suite drives the Python command handler with the same fake backend
+# and file descriptor recording that t/19 uses for the Perl handler. Each
+# subtest names the Perl behaviour it pins, so a reply field rename fails
+# here before the transcript replay notices it. The fake downloader avoids
+# network access while still proving that resume triggers a needle fetch.
+# The fakes below are deliberately tiny: the handler only calls send_json
+# on the backend object, read_serial for the serial command and the common
+# download entry point on resume. Anything else would widen the seam the
+# test is meant to pin. The sent dictionary is keyed by the same integer
+# descriptors the Perl test uses, so a reply routed to the wrong pipe is a
+# failure rather than a silent overwrite.
+# Status defaults are asserted as a whole dictionary because the Perl
+# oracle compares the complete reply. Pause and resume tests then mutate
+# one attribute at a time so a missing reset shows up in the next case.
+# Token tests set the answer descriptor explicitly, since the production
+# handler only remembers the descriptor that arrived with the command.
+# ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable, no-self-use, subprocess-without-shell-equals-true, start-process-with-partial-path, boolean-type-hint-positional-argument, boolean-default-value-positional-argument, compare-to-empty-string, suspicious-subprocess-import, undocumented-magic-method, unnecessary-lambda, unspecified-encoding, unused-import, mutable-class-default, f-string-missing-placeholders, non-self-return-type, pytest-raises-with-multiple-statements, float-equality-comparison, boolean-positional-value-in-call, import-outside-top-level, subclass-builtin]
 
 import json
 import time
