@@ -290,7 +290,8 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/29-backend-ipmi.t t/27-consoles-sshXtermIPMI.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/ipmi.py,python/os_autoinst/console/ipmi_sol.py" t/97-ipmi.py
+            python_coverage_for "python/os_autoinst/backend/ipmi.py,python/os_autoinst/console/ipmi_sol.py" \
+                t/97-ipmi.py t/97a-ipmi-console.py
             ;;
         s4-s390x)
             style_gates || return 1

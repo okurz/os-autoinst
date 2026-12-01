@@ -3,82 +3,14 @@
 
 # ruff: file-ignore[undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, unused-function-argument, unused-lambda-argument, too-many-arguments, magic-value-comparison, hardcoded-password-string, hardcoded-password-func-arg, boolean-positional-value-in-call]
 
-import io
 import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 
 import pytest
+from ipmi_helpers import Runner, completed, make_backend, make_registry, make_vars, record_ipmitool
 from os_autoinst.backend import ipmi as ipmi_module
 from os_autoinst.backend.errors import BackendError
 from os_autoinst.backend.ipmi import IpmiBackend
-from os_autoinst.console import ipmi_sol
-from os_autoinst.console.ipmi_sol import IpmiSol
-from os_autoinst.console.registry import ConsoleRegistry
-
-SOL_CLASS = "consoles::sshXtermIPMI"
-
-
-def make_vars(**extra):
-    base = {
-        "WORKER_HOSTNAME": "localhost",
-        "IPMI_HOSTNAME": "fake_HOSTNAME",
-        "IPMI_USER": "fake_USER",
-        "IPMI_PASSWORD": "fake_PASSWORD",
-    }
-    base.update(extra)
-    return base
-
-
-def completed(stdout="", stderr="", code=0):
-    return subprocess.CompletedProcess([], code, stdout, stderr)
-
-
-class Runner:
-    def __init__(self, *results):
-        self.results = list(results)
-        self.calls = []
-
-    def __call__(self, argv, **_kwargs):
-        self.calls.append(argv)
-        result = self.results.pop(0)
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-
-class DummyConsole:
-    def __init__(self, testapi_console, args=None, *, backend=None, variables=None):
-        self.testapi_console = testapi_console
-        self.args = dict(args or {})
-        self.backend = backend
-        self.variables = variables or {}
-        self.activated = False
-        self.resets = 0
-        self.disabled = 0
-
-    def reset(self):
-        self.resets += 1
-        self.activated = False
-
-    def disable(self):
-        self.disabled += 1
-
-    def is_serial_terminal(self):
-        return False
-
-    def screen(self):
-        return None
-
-
-def make_registry(consoles=None, env=None, classes=None):
-    default_classes = {"consoles::ipmiSol": DummyConsole, SOL_CLASS: DummyConsole}
-    default_classes.update(classes or {})
-    return ConsoleRegistry(
-        consoles or {},
-        env=env or {"OS_AUTOINST_IMPL_CONSOLE_SOL": "python"},
-        classes=default_classes,
-        variables={"BACKEND": "ipmi"},
-    )
 
 
 @pytest.fixture
@@ -99,80 +31,13 @@ def sleeps(monkeypatch):
     return recorded
 
 
-@pytest.fixture
-def sol_diags(monkeypatch):
-    collected = []
-    monkeypatch.setattr(ipmi_sol.log, "diag", collected.append)
-    return collected
-
-
-@pytest.fixture
-def sol_sleeps(monkeypatch):
-    recorded = []
-
-    def record(seconds):
-        recorded.append(seconds)
-
-    monkeypatch.setattr(ipmi_sol, "_sleep", record)
-    return recorded
-
-
-class FakeConsole:
-    def __init__(self, stdout, pid=4711):
-        self.stdout = stdout
-        self.pid = pid
-        self.terminated = False
-        self.waited = False
-
-    def terminate(self):
-        self.terminated = True
-
-    def wait(self):
-        self.waited = True
-        return 0
-
-
-class FakeKey:
-    def __init__(self, fileobj):
-        self.fileobj = fileobj
-
-
-class FakeSelector:
-    def __init__(self, script):
-        self.script = list(script)
-        self.registered = []
-
-    def register(self, fileobj, _events):
-        self.registered.append(fileobj)
-
-    def unregister(self, fileobj):
-        self.registered.remove(fileobj)
-
-    def select(self):
-        return [(FakeKey(fileobj), None) for fileobj in self.script.pop(0)]
-
-
-def record_ipmitool(backend, monkeypatch, results):
-    calls = []
-
-    def fake_ipmitool(cmd, *, tries=1):
-        calls.append((cmd, tries))
-        result = results.pop(0)
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-    monkeypatch.setattr(backend, "ipmitool", fake_ipmitool)
-    return calls
-
-
 def test_backend_requires_worker_hostname():
     with pytest.raises(BackendError, match="Need variable WORKER_HOSTNAME"):
         IpmiBackend({})
 
 
 def test_ipmi_cmdline_uses_the_default_options():
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     assert backend.ipmi_cmdline() == [
         "ipmitool",
         "-I",
@@ -191,7 +56,7 @@ def test_ipmi_cmdline_uses_the_default_options():
     [("-I lan -C 3", ["-I", "lan", "-C", "3"]), ("", []), ("-I lanplus ", ["-I", "lanplus"]), (" -I", ["", "-I"])],
 )
 def test_ipmi_cmdline_splits_the_options_like_perl(options, expected_tokens):
-    backend = IpmiBackend(make_vars(IPMI_OPTIONS=options))
+    backend = make_backend(IPMI_OPTIONS=options)
     cmdline = backend.ipmi_cmdline()
     assert cmdline[1:-6] == expected_tokens
 
@@ -207,7 +72,7 @@ def test_ipmi_cmdline_requires_each_credential(missing):
 def test_ipmitool_returns_the_output_and_logs_it(monkeypatch, diags):
     runner = Runner(completed("locating the BMC\n"))
     monkeypatch.setattr(ipmi_module.subprocess, "run", runner)
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
 
     assert backend.ipmitool("mc guid") == "locating the BMC"
     assert diags == ["IPMI: locating the BMC"]
@@ -218,7 +83,7 @@ def test_ipmitool_returns_the_output_and_logs_it(monkeypatch, diags):
 
 def test_ipmitool_masks_the_password_in_its_error(monkeypatch, sleeps):
     monkeypatch.setattr(ipmi_module.subprocess, "run", Runner(completed(stderr="Invalid user name\n", code=1)))
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
 
     with pytest.raises(BackendError) as error:
         backend.ipmitool("chassis power status")
@@ -233,7 +98,7 @@ def test_ipmitool_masks_the_password_in_its_error(monkeypatch, sleeps):
 def test_ipmitool_retries_until_a_call_succeeds(monkeypatch, sleeps, diags):
     runner = Runner(completed(code=1), completed(code=1), completed("is on\n"))
     monkeypatch.setattr(ipmi_module.subprocess, "run", runner)
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
 
     assert backend.ipmitool("chassis power status", tries=3) == "is on"
     assert len(runner.calls) == 3
@@ -244,7 +109,7 @@ def test_ipmitool_retries_until_a_call_succeeds(monkeypatch, sleeps, diags):
 def test_ipmitool_sleeps_after_every_failed_try_before_giving_up(monkeypatch, sleeps):
     runner = Runner(completed(code=1), completed(code=1))
     monkeypatch.setattr(ipmi_module.subprocess, "run", runner)
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
 
     with pytest.raises(BackendError, match=": "):
         backend.ipmitool("mc info", tries=2)
@@ -252,27 +117,27 @@ def test_ipmitool_sleeps_after_every_failed_try_before_giving_up(monkeypatch, sl
 
 
 def test_dell_sleep_is_a_noop_without_dell_hardware(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars(IPMI_HW="supermicro"))
+    backend = make_backend(IPMI_HW="supermicro")
     backend.dell_sleep()
     assert sleeps == []
 
 
 def test_dell_sleep_waits_on_dell_hardware(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars(IPMI_HW="dell"))
+    backend = make_backend(IPMI_HW="dell")
     backend.dell_sleep()
     assert sleeps == [4]
 
 
 def test_dell_hardware_sleeps_after_a_successful_command(monkeypatch, sleeps):
     monkeypatch.setattr(ipmi_module.subprocess, "run", Runner(completed("is on\n")))
-    backend = IpmiBackend(make_vars(IPMI_HW="dell"))
+    backend = make_backend(IPMI_HW="dell")
 
     assert backend.ipmitool("chassis power status") == "is on"
     assert sleeps == [4]
 
 
 def test_restart_host_cycles_power_off_and_on(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     calls = record_ipmitool(
         backend,
         monkeypatch,
@@ -299,7 +164,7 @@ def test_restart_host_cycles_power_off_and_on(monkeypatch, sleeps):
 
 
 def test_restart_host_skips_power_off_when_the_host_already_is_off(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     calls = record_ipmitool(backend, monkeypatch, ["is off", "", "is on"])
 
     assert backend.restart_host() is True
@@ -308,7 +173,7 @@ def test_restart_host_skips_power_off_when_the_host_already_is_off(monkeypatch, 
 
 
 def test_restart_host_gives_up_polling_after_the_last_try(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     calls = record_ipmitool(backend, monkeypatch, ["foo"] * 19)
 
     assert backend.restart_host() is True
@@ -323,7 +188,7 @@ def test_restart_host_gives_up_polling_after_the_last_try(monkeypatch, sleeps):
 
 
 def test_get_mc_status_queries_guid_info_and_selftest(monkeypatch):
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     calls = record_ipmitool(backend, monkeypatch, ["", "", ""])
 
     backend.get_mc_status()
@@ -331,7 +196,7 @@ def test_get_mc_status_queries_guid_info_and_selftest(monkeypatch):
 
 
 def test_get_mc_status_skips_the_selftest_when_asked(monkeypatch):
-    backend = IpmiBackend(make_vars(IPMI_SKIP_SELFTEST="1"))
+    backend = make_backend(IPMI_SKIP_SELFTEST="1")
     calls = record_ipmitool(backend, monkeypatch, ["", ""])
 
     backend.get_mc_status()
@@ -340,7 +205,7 @@ def test_get_mc_status_skips_the_selftest_when_asked(monkeypatch):
 
 @pytest.mark.parametrize(("status", "expected"), [("Chassis Power is off", True), ("Chassis Power is on", False)])
 def test_is_shutdown_reads_the_power_status(monkeypatch, status, expected):
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     calls = record_ipmitool(backend, monkeypatch, [status])
 
     assert backend.is_shutdown() is expected
@@ -348,7 +213,7 @@ def test_is_shutdown_reads_the_power_status(monkeypatch, status, expected):
 
 
 def test_check_socket_only_handles_the_command_pipe():
-    backend = IpmiBackend(make_vars())
+    backend = make_backend()
     read_fd, write_fd = os.pipe()
     other_fd = os.open(os.devnull, os.O_RDONLY)
     try:
@@ -365,7 +230,7 @@ def test_check_socket_only_handles_the_command_pipe():
 def test_do_start_vm_checks_the_mc_restarts_and_registers_the_sol_console(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     registry = make_registry(env={"OS_AUTOINST_IMPL_CONSOLE_SOL": "python"})
-    backend = IpmiBackend(make_vars(), registry=registry)
+    backend = make_backend(registry=registry)
     calls = record_ipmitool(backend, monkeypatch, ["", "", "", "is off", "", "is on"])
 
     assert backend.do_start_vm() == {}
@@ -404,7 +269,7 @@ def test_do_start_vm_honours_the_disable_switches(monkeypatch, tmp_path):
 
 def test_do_start_vm_resets_the_mc_when_requested(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    backend = IpmiBackend(make_vars(IPMI_BACKEND_MC_RESET="1"), registry=make_registry())
+    backend = make_backend(registry=make_registry(), IPMI_BACKEND_MC_RESET="1")
     resets = []
     monkeypatch.setattr(backend, "do_mc_reset", lambda: resets.append(1))
     record_ipmitool(backend, monkeypatch, ["", "", "", "is off", "", "is on"])
@@ -415,7 +280,7 @@ def test_do_start_vm_resets_the_mc_when_requested(monkeypatch, tmp_path):
 
 def test_do_stop_vm_powers_off_and_deactivates_the_sol_console(monkeypatch):
     registry = make_registry({"sol": {"class": "consoles::ipmiSol", "args": {}}})
-    backend = IpmiBackend(make_vars(), registry=registry)
+    backend = make_backend(registry=registry)
     calls = record_ipmitool(backend, monkeypatch, [""])
     console = registry.console("sol")
 
@@ -425,7 +290,7 @@ def test_do_stop_vm_powers_off_and_deactivates_the_sol_console(monkeypatch):
 
 
 def test_do_stop_vm_leaves_the_power_alone_when_asked(monkeypatch):
-    backend = IpmiBackend(make_vars(IPMI_DO_NOT_POWER_OFF="1"), registry=make_registry())
+    backend = make_backend(registry=make_registry(), IPMI_DO_NOT_POWER_OFF="1")
     calls = record_ipmitool(backend, monkeypatch, [])
 
     assert backend.do_stop_vm() == {}
@@ -434,7 +299,7 @@ def test_do_stop_vm_leaves_the_power_alone_when_asked(monkeypatch):
 
 def test_do_mc_reset_cleans_up_the_sol_console_first(monkeypatch, sleeps, diags):
     registry = make_registry({"sol": {"class": "consoles::ipmiSol", "args": {}}})
-    backend = IpmiBackend(make_vars(), registry=registry)
+    backend = make_backend(registry=registry)
     console = registry.console("sol")
     record_ipmitool(backend, monkeypatch, ["", "is on"])
     monkeypatch.setattr(ipmi_module.subprocess, "run", Runner(completed()))
@@ -454,7 +319,7 @@ def test_do_mc_reset_cleans_up_the_sol_console_first(monkeypatch, sleeps, diags)
 
 
 def test_do_mc_reset_retries_when_the_command_fails(monkeypatch, sleeps, diags):
-    backend = IpmiBackend(make_vars(IPMI_MC_RESET_MAX_TRIES="3"), registry=make_registry())
+    backend = make_backend(registry=make_registry(), IPMI_MC_RESET_MAX_TRIES="3")
     record_ipmitool(backend, monkeypatch, [BackendError("fake error"), BackendError("fake error"), "", "is on"])
     monkeypatch.setattr(ipmi_module.subprocess, "run", Runner(completed(), completed()))
 
@@ -465,7 +330,7 @@ def test_do_mc_reset_retries_when_the_command_fails(monkeypatch, sleeps, diags):
 
 
 def test_do_mc_reset_gives_up_after_the_configured_tries(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars(IPMI_MC_RESET_MAX_TRIES="2"), registry=make_registry())
+    backend = make_backend(registry=make_registry(), IPMI_MC_RESET_MAX_TRIES="2")
     record_ipmitool(backend, monkeypatch, [BackendError("fake error"), BackendError("fake error")])
 
     with pytest.raises(BackendError, match=r"IPMI mc reset failure after 2 tries! Exit\.\.\."):
@@ -474,7 +339,7 @@ def test_do_mc_reset_gives_up_after_the_configured_tries(monkeypatch, sleeps):
 
 
 def test_do_mc_reset_probes_ping_and_ipmitool_until_both_answer(monkeypatch, sleeps, diags):
-    backend = IpmiBackend(make_vars(IPMI_MC_RESET_TIMEOUT="1"), registry=make_registry())
+    backend = make_backend(registry=make_registry(), IPMI_MC_RESET_TIMEOUT="1")
     record_ipmitool(backend, monkeypatch, ["", "", BackendError("ipmi still down"), "", "is on"])
     pings = Runner(
         subprocess.CalledProcessError(1, "ping"),
@@ -490,7 +355,7 @@ def test_do_mc_reset_probes_ping_and_ipmitool_until_both_answer(monkeypatch, sle
 
 
 def test_do_mc_reset_gives_up_when_the_ping_never_passes(monkeypatch, sleeps):
-    backend = IpmiBackend(make_vars(IPMI_MC_RESET_TIMEOUT="1", IPMI_MC_RESET_MAX_TRIES="1"), registry=make_registry())
+    backend = make_backend(registry=make_registry(), IPMI_MC_RESET_TIMEOUT="1", IPMI_MC_RESET_MAX_TRIES="1")
     record_ipmitool(backend, monkeypatch, [""])
     monkeypatch.setattr(ipmi_module.subprocess, "run", Runner(subprocess.CalledProcessError(1, "ping")))
 
@@ -516,147 +381,3 @@ def test_do_mc_reset_uses_the_configured_waits(monkeypatch, sleeps):
     assert sleeps == [7]
     assert pings.calls == [["/bin/sh", "-c", "ping -c2 'fake_HOSTNAME'"]]
     assert calls == [("mc reset cold", 1), ("chassis power status", 4)]
-
-
-def test_sol_cmdline_contains_credentials_and_workarounds():
-    console = IpmiSol("sol", {}, variables=make_vars())
-    assert console.sol_cmdline() == [
-        "/usr/sbin/ipmiconsole",
-        "-h",
-        "fake_HOSTNAME",
-        "-u",
-        "fake_USER",
-        "-p",
-        "fake_PASSWORD",
-        "--dumponly",
-        "-W",
-        "nochecksumcheck",
-    ]
-
-
-def test_activate_keeps_the_write_end_and_logs_the_pid(monkeypatch, sol_diags):
-    console = IpmiSol("sol", {})
-    closed = []
-    monkeypatch.setattr(ipmi_sol.os, "pipe", lambda: (11, 12))
-    monkeypatch.setattr(ipmi_sol.os, "setpgrp", lambda: None)
-    monkeypatch.setattr(ipmi_sol.os, "fork", lambda: 4242)
-    monkeypatch.setattr(ipmi_sol.os, "close", closed.append)
-
-    console.activate()
-    assert closed == [11]
-    assert (console.serial_pipe, console.serial_pid) == (12, 4242)
-    assert sol_diags == ["started ipmiconsole 4242"]
-
-
-def test_activate_streams_in_the_child_process(monkeypatch):
-    console = IpmiSol("sol", {})
-    closed, grabs, exits = [], [], []
-    monkeypatch.setattr(ipmi_sol.os, "pipe", lambda: (11, 12))
-    monkeypatch.setattr(ipmi_sol.os, "setpgrp", lambda: None)
-    monkeypatch.setattr(ipmi_sol.os, "fork", lambda: 0)
-    monkeypatch.setattr(ipmi_sol.os, "close", closed.append)
-    monkeypatch.setattr(ipmi_sol.os, "_exit", exits.append)
-    monkeypatch.setattr(console, "serial_grab", lambda: grabs.append(1))
-
-    console.activate()
-    assert closed == [12]
-    assert console.serial_pipe == 11
-    assert grabs == [1]
-    assert exits == [0]
-
-
-def test_serial_grab_writes_console_lines_and_stops_at_the_termination(monkeypatch, tmp_path):
-    serialfile = tmp_path / "serial0"
-    stdout = io.BytesIO(b"booting the kernel\nsecond line\n")
-    console = IpmiSol("sol", {"serialfile": str(serialfile)})
-    console.serial_pipe = 5
-    fake_console = FakeConsole(stdout)
-    selector = FakeSelector([[stdout], [stdout], [5]])
-    monkeypatch.setattr(console, "spawn_console", lambda: fake_console)
-    monkeypatch.setattr(ipmi_sol.selectors, "DefaultSelector", lambda: selector)
-
-    console.serial_grab()
-    assert serialfile.read_bytes() == b"booting the kernel\nsecond line\n"
-    assert fake_console.terminated is True
-    assert fake_console.waited is True
-    assert selector.registered == [stdout, 5]
-
-
-def test_serial_grab_reconnects_after_the_console_died(monkeypatch, tmp_path, sol_diags, sol_sleeps):
-    serialfile = tmp_path / "serial0"
-    dead, replacement = FakeConsole(io.BytesIO(b"")), FakeConsole(io.BytesIO(b"later\n"), pid=4712)
-    consoles = iter([dead, replacement])
-    selector = FakeSelector([[dead.stdout], [replacement.stdout, 5]])
-    console = IpmiSol("sol", {"serialfile": str(serialfile)})
-    console.serial_pipe = 5
-    monkeypatch.setattr(console, "spawn_console", lambda: next(consoles))
-    monkeypatch.setattr(ipmi_sol.selectors, "DefaultSelector", lambda: selector)
-
-    console.serial_grab()
-    assert serialfile.read_bytes() == b"later\n"
-    assert sol_diags == ["SOL failed, reconnecting [4711]"]
-    assert sol_sleeps == [1]
-    assert dead.waited is True
-    assert dead.terminated is False
-    assert replacement.terminated is True
-
-
-def test_spawn_console_uses_the_sol_cmdline(monkeypatch):
-    console = IpmiSol("sol", {}, variables=make_vars())
-    calls = []
-    monkeypatch.setattr(ipmi_sol.subprocess, "Popen", lambda argv, stdout: calls.append((argv, stdout)) or "process")
-
-    assert console.spawn_console() == "process"
-    assert calls == [(console.sol_cmdline(), ipmi_sol.subprocess.PIPE)]
-
-
-def test_disable_without_a_running_grabber_is_a_noop():
-    console = IpmiSol("sol", {})
-    assert console.disable() is None
-
-
-def test_disable_terminates_and_reaps_the_grabber(monkeypatch, sol_diags):
-    console = IpmiSol("sol", {})
-    console.serial_pipe = 7
-    console.serial_pid = 4242
-    written, closed, waited = [], [], []
-    monkeypatch.setattr(ipmi_sol.os, "write", lambda fd, data: written.append((fd, data)))
-    monkeypatch.setattr(ipmi_sol.os, "close", closed.append)
-    monkeypatch.setattr(ipmi_sol.os, "waitpid", lambda pid, options: waited.append((pid, options)) or (pid, 0))
-
-    assert console.disable() == 4242
-    assert written == [(7, b"GO!\n")]
-    assert closed == [7]
-    assert waited == [(4242, 0)]
-    assert console.serial_pid is None
-    assert sol_diags == ["waiting for termination of ipmiconsole 4242"]
-
-
-def test_screen_returns_nothing():
-    assert IpmiSol("sol", {}).screen() is None
-
-
-def test_ipmi_sol_console_is_selected_for_the_ipmi_backend():
-    registry = make_registry(
-        {"sol": {"class": "consoles::ipmiSol", "args": {}}}, env={"OS_AUTOINST_IMPL_BACKEND": "python"}
-    )
-
-    assert registry.implementation("sol") == "python"
-    assert isinstance(registry.console("sol"), DummyConsole)
-
-
-def test_ipmi_xterm_is_left_to_the_ssh_family():
-    registry = make_registry({"sol": {"class": SOL_CLASS, "args": {}}}, env={"OS_AUTOINST_IMPL_BACKEND": "python"})
-
-    assert registry.implementation("sol") == "legacy"
-
-
-def test_per_console_override_wins_over_the_ipmi_default():
-    consoles = {"sol": {"class": "consoles::ipmiSol", "args": {}}}
-    legacy = make_registry(
-        consoles, env={"OS_AUTOINST_IMPL_BACKEND": "python", "OS_AUTOINST_IMPL_CONSOLE_SOL": "legacy"}
-    )
-    python = make_registry(consoles, env={"OS_AUTOINST_IMPL_CONSOLE_SOL": "python"})
-
-    assert legacy.implementation("sol") == "legacy"
-    assert python.implementation("sol") == "python"
