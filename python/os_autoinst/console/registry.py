@@ -12,6 +12,7 @@ from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConso
 from os_autoinst.console.ipmi_sol import IpmiSol
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
+from os_autoinst.console.virtio_terminal import VirtioTerminal
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
@@ -44,6 +45,8 @@ _CLASSES: dict[str, type[Console]] = {
     "ssh-virtsh-serial": SshVirtshSUT,
     "consoles::ipmiSol": IpmiSol,
     "ipmi-sol": IpmiSol,
+    "consoles::virtio_terminal": VirtioTerminal,
+    "virtio_terminal": VirtioTerminal,
 }
 
 

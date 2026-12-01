@@ -8,6 +8,7 @@ from os_autoinst.console.registry import ConsoleRegistry, register_console
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.video_base import VideoBaseConsole
 from os_autoinst.console.video_stream import VideoStreamConsole
+from os_autoinst.console.virtio_terminal import VirtioTerminal
 
 __all__ = [
     "Console",
@@ -15,5 +16,6 @@ __all__ = [
     "SerialScreen",
     "VideoBaseConsole",
     "VideoStreamConsole",
+    "VirtioTerminal",
     "register_console",
 ]
