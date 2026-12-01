@@ -6,7 +6,11 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import re
+import socket
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -370,3 +374,81 @@ def run_all() -> None:
             query_isotovideo("tests_done", {"died": died, "completed": completed})
         except (RuntimeError, OSError):
             pass
+
+
+class AutotestProcess:
+    """Handle of one spawned Python autotest process."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        """Store the child process."""
+        self.process = process
+        self.pid = process.pid
+
+    def is_running(self) -> bool:
+        """Return whether the child is still running."""
+        return self.process.poll() is None
+
+    def stop(self) -> None:
+        """Terminate and reap the child."""
+        if self.is_running():
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+
+_perl_host: object = None
+
+
+def load_main(main_path: str | Path) -> object:
+    """Load main.pm through the persistent Perl host."""
+    global _perl_host  # ruff: ignore[global-statement]
+    if _perl_host is None:
+        from os_autoinst.perl_host import PerlHost  # ruff: ignore[import-outside-top-level]
+
+        host = PerlHost(
+            casedir=autoinst_vars.get_var("CASEDIR"),
+            productdir=autoinst_vars.get_var("PRODUCTDIR"),
+        )
+        host.start()
+        _perl_host = host
+    return _perl_host.load_main(main_path)  # type: ignore[attr-defined]
+
+
+def _child_main() -> int:
+    descriptor = int(os.environ["OS_AUTOINST_AUTOTEST_FD"])
+    sock = socket.socket(fileno=descriptor)
+    line = b""
+    while not line.endswith(b"\n"):
+        chunk = sock.recv(1)
+        if not chunk:
+            return 0
+        line += chunk
+    global isotovideo  # ruff: ignore[global-statement]
+    isotovideo = sock
+    log.diag(f"GOT {line.decode().strip()}")
+    autoinst_vars.load_vars()
+    run_all()
+    return 0
+
+
+def start_process() -> tuple[AutotestProcess, socket.socket]:
+    """Spawn ``python -m os_autoinst.autotest`` and return its handle and socket."""
+    child, parent = socket.socketpair()
+    package_parent = str(Path(__file__).resolve().parent.parent)
+    env = dict(os.environ)
+    env["OS_AUTOINST_AUTOTEST_FD"] = str(child.fileno())
+    env["PYTHONPATH"] = package_parent + os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else package_parent
+    process = subprocess.Popen(
+        [sys.executable, "-m", "os_autoinst.autotest"],
+        env=env,
+        pass_fds=(child.fileno(),),
+    )
+    child.close()
+    return AutotestProcess(process), parent
+
+
+if __name__ == "__main__":
+    sys.exit(_child_main())
