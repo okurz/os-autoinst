@@ -289,7 +289,7 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/29-backend-generalhw.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/generalhw.py" t/89-generalhw.py
+            python_coverage_for "python/os_autoinst/backend/generalhw.py" t/96-generalhw.py
             ;;
         s4-ipmi)
             style_gates || return 1
@@ -328,8 +328,19 @@ package_gates() {
             python_coverage_for "python/os_autoinst/backend/null.py" t/102-null.py
             ;;
         s4-virt) style_gates && compile_gate && note virt-tests "no existing test for backend/virt.pm" ;;
-        s4-vmware) style_gates && compile_gate && perl_tests "t/27-consoles-vmware.t" ;;
-        s4-s3270) style_gates && compile_gate && perl_tests "t/27-consoles-s3270.t" ;;
+        s4-vmware)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/27-consoles-vmware.t" || return 1
+            python_coverage_for "python/os_autoinst/console/vmware.py,python/os_autoinst/console/vmware_console.py,python/os_autoinst/console/vmware_datastore.py,python/os_autoinst/console/vmware_scripts.py,python/os_autoinst/console/vmware_soap.py" \
+                t/109-vmware-console.py t/109a-vmware-websocket.py t/109b-vmware-datastore.py
+            ;;
+        s4-s3270)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/27-consoles-s3270.t" || return 1
+            python_coverage_for "python/os_autoinst/console/s3270.py" t/108-s3270-console.py
+            ;;
         s4-ssh) style_gates && compile_gate && perl_tests "t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-sshIucvconn.t t/27-consoles-sshX3270.t t/27-consoles-sshXtermIPMI.t t/27-consoles-sshXtermVt.t t/27-consoles-ssh_virtsh_sut.t t/31-sshSerial.t" ;;
         s4-video-stream)
             style_gates || return 1
