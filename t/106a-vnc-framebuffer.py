@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, shared-clock-mock, float-equality-comparison, import-private-name, typing-only-standard-library-import]
+# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, float-equality-comparison, import-private-name, typing-only-standard-library-import]
 from __future__ import annotations
 
 import struct

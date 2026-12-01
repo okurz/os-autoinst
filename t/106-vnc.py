@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, shared-clock-mock, float-equality-comparison]
+# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, float-equality-comparison]
 from __future__ import annotations
 
 import struct
@@ -240,9 +240,6 @@ def test_login_success_and_timeouts(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_login_retries_warns_and_times_out(monkeypatch: pytest.MonkeyPatch):
-    clock = iter([0, 0, 0, 0, 0, 0])
-    monkeypatch.setattr(vnc_socket_module.time, "time", lambda: next(clock))
-    monkeypatch.setattr(vnc_socket_module.time, "sleep", lambda _delay: None)
     attempts = 0
 
     def eventually_connect(_address: tuple[str, int], *, timeout: float) -> FakeSocket:
@@ -260,16 +257,14 @@ def test_login_retries_warns_and_times_out(monkeypatch: pytest.MonkeyPatch):
         "_server_initialization",
     ):
         monkeypatch.setattr(vnc_module.VNC, name, lambda _self: None)
-    VNC({"hostname": "localhost"}).login(connect_timeout=100)
+    VNC({"hostname": "localhost"}, variables={"VNC_CONNECT_SLEEP": 0}).login(connect_timeout=100)
     assert attempts == 4
 
-    clock = iter([0, 0, 100])
-    monkeypatch.setattr(vnc_socket_module.time, "time", lambda: next(clock))
     monkeypatch.setattr(
         vnc_socket_module.socket, "create_connection", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("down"))
     )
     with pytest.raises(VNCSetupError, match="Error connecting"):
-        VNC({"hostname": "localhost"}).login(connect_timeout=50)
+        VNC({"hostname": "localhost"}).login(connect_timeout=0)
 
 
 def test_login_settimeout_warning_and_handshake_failure(monkeypatch: pytest.MonkeyPatch):

@@ -1,12 +1,11 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-lambda-argument, shared-clock-mock]
+# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-lambda-argument]
 from __future__ import annotations
 
 import os_autoinst.backend as backend_package
 import pytest
-from os_autoinst.console import vnc_base as vnc_base_module
 from os_autoinst.console.registry import ConsoleRegistry
 from os_autoinst.console.vnc import VNC
 from os_autoinst.console.vnc_base import VncBase
@@ -105,7 +104,6 @@ def test_connect_remote(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_request_screen_update_and_current_screen(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(vnc_base_module.time, "sleep", lambda _delay: None)
     console = VncBase("sut", {})
     console.request_screen_update()
     assert console.current_screen() is None

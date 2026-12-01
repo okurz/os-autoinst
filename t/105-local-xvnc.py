@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-init, no-self-use, unused-lambda-argument, shared-clock-mock, boolean-default-value-positional-argument]
+# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-init, no-self-use, unused-lambda-argument, boolean-default-value-positional-argument]
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -206,7 +206,6 @@ def test_activate_starts_xvnc_and_icewm(monkeypatch: pytest.MonkeyPatch):
     fake_vnc = FakeVNC()
     monkeypatch.setattr(console, "_fork_xvnc", lambda *_args: 321)
     monkeypatch.setattr(console, "connect_remote", lambda _args: fake_vnc)
-    monkeypatch.setattr(local_module.time, "sleep", lambda _delay: None)
     starts: list[tuple[list[str], dict[str, str]]] = []
 
     def fake_popen(arguments, env):

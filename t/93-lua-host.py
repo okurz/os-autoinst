@@ -28,7 +28,8 @@ def test_dispatch_known_and_unknown() -> None:
     assert host._dispatch_call("no_such_function", []) is None
 
 
-def test_script_uses_shim_and_returns_string(tmp_path: Path) -> None:
+def test_script_uses_shim_and_returns_string(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
     testapi.set_var("LUA_DISTRI", "opensuse")
     testapi.set_var("LUA_TRIES", 3)
     script = tmp_path / "test_script.lua"
@@ -60,7 +61,8 @@ os.exit(0)
     assert host.process is None
 
 
-def test_script_uses_shim_without_casedir(tmp_path: Path) -> None:
+def test_script_uses_shim_without_casedir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
     script = tmp_path / "plain.lua"
     script.write_text('print(get_var("LUA_MISSING"))\nos.exit(0)\n', encoding="utf-8")
     result = lua_host.LuaHost().run_script(script)
@@ -68,7 +70,8 @@ def test_script_uses_shim_without_casedir(tmp_path: Path) -> None:
     assert "nil" in str(result["stdout"])
 
 
-def test_failing_script_reports_error(tmp_path: Path) -> None:
+def test_failing_script_reports_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
     script = tmp_path / "broken.lua"
     script.write_text("error('script broke')\n", encoding="utf-8")
     result = lua_host.LuaHost().run_script(script)
@@ -115,6 +118,7 @@ def test_close_terminates_and_escalates() -> None:
 
 
 def test_shim_serialises_table_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
     screen = MagicMock(return_value=None)
     monkeypatch.setattr(testapi, "assert_screen", screen)
     script = tmp_path / "tables.lua"

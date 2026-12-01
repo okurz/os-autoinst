@@ -113,6 +113,9 @@ class VNCSocketMixin:
 
     def login(self, connect_timeout: float | None = None, timeout: float | None = None) -> None:
         """Connect and run the RFB handshake with the configured retry budget."""
+        from os_autoinst.console.vmware import setup_for_vnc_console  # ruff: ignore[import-outside-top-level]
+
+        setup_for_vnc_console(self)
         connect_failure_limit = 2
         self.width = 0
         self.height = 0

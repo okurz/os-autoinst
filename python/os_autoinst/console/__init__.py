@@ -15,6 +15,7 @@ from os_autoinst.console.ssh_xterm_vt import SshXtermVt
 from os_autoinst.console.tty_console import TtyConsole
 from os_autoinst.console.video_base import VideoBaseConsole
 from os_autoinst.console.video_stream import VideoStreamConsole
+from os_autoinst.console.virtio_terminal import VirtioTerminal
 
 __all__ = [
     "Console",
@@ -29,5 +30,6 @@ __all__ = [
     "TtyConsole",
     "VideoBaseConsole",
     "VideoStreamConsole",
+    "VirtioTerminal",
     "register_console",
 ]

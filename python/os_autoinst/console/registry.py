@@ -12,6 +12,7 @@ from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConso
 from os_autoinst.console.ipmi_sol import IpmiSol
 from os_autoinst.console.local_xvnc import LocalXvnc
 from os_autoinst.console.network_console import NetworkConsole
+from os_autoinst.console.s3270 import S3270
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_iucvconn import SshIucvconn
 from os_autoinst.console.ssh_serial import SSHSerial
@@ -20,6 +21,7 @@ from os_autoinst.console.ssh_x3270 import SshX3270
 from os_autoinst.console.ssh_xterm_ipmi import SshXtermIPMI
 from os_autoinst.console.ssh_xterm_vt import SshXtermVt
 from os_autoinst.console.tty_console import TtyConsole
+from os_autoinst.console.virtio_terminal import VirtioTerminal
 from os_autoinst.console.vnc import VNC
 from os_autoinst.console.vnc_base import VncBase
 
@@ -109,6 +111,10 @@ _CLASSES: dict[str, type[Console]] = {
     "tty-console": TtyConsole,
     "consoles::network_console": NetworkConsole,
     "network_console": NetworkConsole,
+    "consoles::virtio_terminal": VirtioTerminal,
+    "virtio_terminal": VirtioTerminal,
+    "consoles::s3270": S3270,
+    "s3270": S3270,
 }
 
 
