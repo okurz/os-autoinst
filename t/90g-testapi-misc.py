@@ -76,7 +76,9 @@ def test_distribution_delegations(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_test_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     vars.set_var("RESULT_DIR", str(tmp_path / "testresults"))
-    assert Path(testapi.save_tmp_file("sample.txt", "content")).is_file()
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        assert Path(testapi.save_tmp_file("sample.txt", "content")).is_file()
 
     vars.set_var("CASEDIR", str(tmp_path))
     (tmp_path / "data").mkdir()
