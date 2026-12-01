@@ -81,7 +81,7 @@ def test_read_and_dimensions() -> None:
 def test_write_unsupported_extension() -> None:
     """An encoder the migration does not keep reports failure."""
     with core.Image.read(NEEDLE) as needle, tempfile.TemporaryDirectory() as directory:
-        assert not needle.write(Path(directory) / "image.bmp")
+        assert not needle.write(Path(directory) / "image.gif")
 
 
 def test_scale_matches_the_corpus() -> None:

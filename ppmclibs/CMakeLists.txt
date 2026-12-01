@@ -113,7 +113,11 @@ set_source_files_properties("${PREPROCESSED_XS_FILE}" PROPERTIES LANGUAGE C)
 target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
 target_include_directories(tinycv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PERL_INCLUDE_DIRECTORY}")
 target_compile_definitions(tinycv PRIVATE "-DVERSION=\"1.0\"" "-DXS_VERSION=\"1.0\"" "-D_LARGEFILE_SOURCE" "-D_FILE_OFFSET_BITS=64" "-DDETECTED_PERL_VERSION=\"${PERL_VERSION}\"")
-set_target_properties(tinycv PROPERTIES PREFIX "" BUILD_RPATH "${rust_target_dir}/release") # remove lib prefix (library is *not* supposed to be called libtinycv.so)
+set_target_properties(tinycv PROPERTIES
+    PREFIX ""
+    BUILD_RPATH "${rust_target_dir}/release"
+    INSTALL_RPATH "$ORIGIN"
+) # remove lib prefix (library is *not* supposed to be called libtinycv.so)
 
 # install the native library and Perl code
 install(TARGETS tinycv LIBRARY DESTINATION "${PERL_INSTALL_VENDORARCH}/auto/tinycv")

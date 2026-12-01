@@ -48,6 +48,7 @@ fn decode_raster(data: &[u8]) -> Option<Image> {
 pub enum WriteStatus {
     Written,
     Unsupported,
+    Empty,
     Failed,
 }
 
@@ -74,7 +75,7 @@ pub(crate) fn decode_with(library: Option<&crate::jpeg::TurboJpeg>, data: &[u8])
 /// migration keeps are supported.
 pub fn write_status(image: &Image, path: &Path) -> WriteStatus {
     if image.width == 0 || image.height == 0 {
-        return WriteStatus::Failed;
+        return WriteStatus::Empty;
     }
     let extension = path
         .extension()
@@ -89,6 +90,20 @@ pub fn write_status(image: &Image, path: &Path) -> WriteStatus {
             buffer.save_with_format(path, ImageFormat::Png).is_ok()
         }
         Some("ppm" | "pnm") => std::fs::write(path, image.to_ppm()).is_ok(),
+        Some("jpg" | "jpeg") => {
+            let rgb = to_rgb(image);
+            let buffer =
+                image_crate::RgbImage::from_raw(image.width as u32, image.height as u32, rgb)
+                    .expect("buffer length matches the image size");
+            buffer.save_with_format(path, ImageFormat::Jpeg).is_ok()
+        }
+        Some("bmp") => {
+            let rgb = to_rgb(image);
+            let buffer =
+                image_crate::RgbImage::from_raw(image.width as u32, image.height as u32, rgb)
+                    .expect("buffer length matches the image size");
+            buffer.save_with_format(path, ImageFormat::Bmp).is_ok()
+        }
         _ => return WriteStatus::Unsupported,
     };
     if written {
@@ -111,19 +126,32 @@ mod tests {
     fn write_rejects_empty_images_and_unknown_extensions() {
         let directory = std::env::temp_dir();
         let empty = Image::new(0, 0);
+        assert_eq!(
+            write_status(&empty, &directory.join("tinycv-empty.png")),
+            WriteStatus::Empty
+        );
         assert!(!write(&empty, &directory.join("tinycv-empty.png")));
         let flat = Image::new(1, 0);
-        assert!(!write(&flat, &directory.join("tinycv-flat.png")));
+        assert_eq!(
+            write_status(&flat, &directory.join("tinycv-flat.png")),
+            WriteStatus::Empty
+        );
         let image = Image::from_raw(1, 1, vec![1, 2, 3]);
         assert_eq!(
-            write_status(&image, &directory.join("tinycv-unknown.bmp")),
+            write_status(&image, &directory.join("tinycv-unknown.gif")),
             WriteStatus::Unsupported
         );
-        assert!(!write(&image, &directory.join("tinycv-unknown.bmp")));
+        assert!(!write(&image, &directory.join("tinycv-unknown.gif")));
         assert_eq!(
             write_status(&image, &directory.join("missing/tinycv-failed.png")),
             WriteStatus::Failed
         );
+        for extension in ["jpg", "jpeg", "bmp"] {
+            let path = directory.join(format!("tinycv-write.{extension}"));
+            assert_eq!(write_status(&image, &path), WriteStatus::Written);
+            assert_eq!(read(&path).expect("written file decodes").width, 1);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

@@ -4,9 +4,10 @@
 
 //! The tinycv C ABI of the Rust image core.
 //!
-//! Every symbol is `extern "C"` with `c_*`/pointer arguments only, so
-//! `FFI::Platypus` and `ctypes` bind it without a C or C++ wrapper. Output
-//! buffers are caller-allocated; `tinycv_free` releases the few heap copies.
+//! Every symbol is `extern "C"` with `c_*`/pointer arguments only, so the C XS
+//! shim and `ctypes` bind it without a C++ wrapper. Output buffers are
+//! caller-allocated; `tinycv_free` releases the few heap copies. Byte buffers
+//! carry their length so a short Perl scalar cannot over-read the heap.
 
 use libc::{c_char, c_double, c_float, c_int, c_long, c_uchar, c_uint, size_t};
 
@@ -48,7 +49,9 @@ pub unsafe extern "C" fn image_new(width: c_long, height: c_long) -> *mut Image 
 
 #[export_name = "tinycv_image_destroy"]
 pub unsafe extern "C" fn image_destroy(image: *mut Image) {
-    drop(Box::from_raw(image));
+    if !image.is_null() {
+        drop(unsafe { Box::from_raw(image) });
+    }
 }
 
 #[export_name = "tinycv_image_copy"]
@@ -100,8 +103,9 @@ pub unsafe extern "C" fn image_read(filename: *const c_char) -> *mut Image {
 pub unsafe extern "C" fn image_write(image: *const Image, filename: *const c_char) -> c_int {
     match codec::write_status(&*image, path_from_c(filename)) {
         codec::WriteStatus::Written => 1,
-        codec::WriteStatus::Unsupported => -1,
         codec::WriteStatus::Failed => 0,
+        codec::WriteStatus::Empty => -2,
+        codec::WriteStatus::Unsupported => -1,
     }
 }
 
@@ -232,7 +236,13 @@ pub unsafe extern "C" fn image_get_pixel(
     g: *mut c_long,
     r: *mut c_long,
 ) {
-    let pixel = (*image).get(x as usize, y as usize);
+    let target = &*image;
+    let inside = x >= 0 && y >= 0 && x < target.width as c_long && y < target.height as c_long;
+    let pixel = if inside {
+        target.get(x as usize, y as usize)
+    } else {
+        [0, 0, 0]
+    };
     unsafe {
         *b = c_long::from(pixel[0]);
         *g = c_long::from(pixel[1]);
@@ -319,17 +329,21 @@ pub unsafe extern "C" fn image_set_vnc_color(
 pub unsafe extern "C" fn image_fill_pixel(
     image: *mut Image,
     data: *const c_uchar,
+    data_len: size_t,
     info: *mut VncInfo,
     x: c_long,
     y: c_long,
     width: c_long,
     height: c_long,
-) {
+) -> c_int {
     let target = &mut *image;
+    if data_len < (*info).bytes_per_pixel() as usize {
+        return -1;
+    }
     if x < 0 || y < 0 || y + height > target.height as c_long || x + width > target.width as c_long
     {
         eprintln!("ERROR - fill_pixel: out of range");
-        return;
+        return 0;
     }
     let bytes = std::slice::from_raw_parts(data, (*info).bytes_per_pixel() as usize);
     vnc::fill_pixel(
@@ -341,20 +355,25 @@ pub unsafe extern "C" fn image_fill_pixel(
         width as usize,
         height as usize,
     );
+    0
 }
 
 #[export_name = "tinycv_image_map_raw_data"]
 pub unsafe extern "C" fn image_map_raw_data(
     image: *mut Image,
     data: *const c_uchar,
+    data_len: size_t,
     x: c_uint,
     y: c_uint,
     width: c_uint,
     height: c_uint,
     info: *mut VncInfo,
-) {
-    let bytes =
-        std::slice::from_raw_parts(data, (width * height * (*info).bytes_per_pixel()) as usize);
+) -> c_int {
+    let needed = (width * height * (*info).bytes_per_pixel()) as usize;
+    if data_len < needed {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, needed);
     vnc::map_raw_data(
         &mut *image,
         bytes,
@@ -364,20 +383,39 @@ pub unsafe extern "C" fn image_map_raw_data(
         height as usize,
         &*info,
     );
+    0
 }
 
 #[export_name = "tinycv_image_map_raw_data_rgb555"]
-pub unsafe extern "C" fn image_map_raw_data_rgb555(image: *mut Image, data: *const c_uchar) {
+pub unsafe extern "C" fn image_map_raw_data_rgb555(
+    image: *mut Image,
+    data: *const c_uchar,
+    data_len: size_t,
+) -> c_int {
     let target = &mut *image;
-    let bytes = std::slice::from_raw_parts(data, target.pixels() * 2);
+    let needed = target.pixels() * 2;
+    if data_len < needed {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, needed);
     vnc::map_raw_data_rgb555(target, bytes);
+    0
 }
 
 #[export_name = "tinycv_image_map_raw_data_uyvy"]
-pub unsafe extern "C" fn image_map_raw_data_uyvy(image: *mut Image, data: *const c_uchar) {
+pub unsafe extern "C" fn image_map_raw_data_uyvy(
+    image: *mut Image,
+    data: *const c_uchar,
+    data_len: size_t,
+) -> c_int {
     let target = &mut *image;
-    let bytes = std::slice::from_raw_parts(data, target.pixels() * 2);
+    let needed = target.pixels() * 2;
+    if data_len < needed {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(data, needed);
     vnc::map_raw_data_uyvy(target, bytes);
+    0
 }
 
 #[export_name = "tinycv_image_map_raw_data_zrle"]
@@ -409,7 +447,9 @@ pub unsafe extern "C" fn image_map_raw_data_ast2100(
 
 #[export_name = "tinycv_vncinfo_destroy"]
 pub unsafe extern "C" fn vncinfo_destroy(info: *mut VncInfo) {
-    drop(unsafe { Box::from_raw(info) });
+    if !info.is_null() {
+        drop(unsafe { Box::from_raw(info) });
+    }
 }
 
 /// Releases a buffer `image_ppm` or a caller-filled search result returned.
@@ -563,12 +603,11 @@ mod tests {
     #[test]
     fn zrle_palette_run_stops_short() {
         let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
-        // one pixel from a run, then three single indices
         let stream = [130u8, 1, 2, 3, 4, 5, 6, 0x80, 0x00, 0x01, 0x01, 0x00];
         let mut image = Image::new(2, 2);
         vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &stream);
         assert_eq!(image.get(0, 0), [1, 2, 3]);
-        assert_eq!(image.get(2 % 2, 1), image.get(0, 1));
+        assert_eq!(image.get(0, 1), [4, 5, 6]);
     }
 
     #[test]
@@ -609,8 +648,6 @@ mod tests {
         assert!(Image::from_ppm(b"P6 4294967296 4294967296 255\n").is_none());
         assert!(Image::from_ppm(b"P3 1 1 255\n").is_none());
         assert!(Image::from_ppm(b"P3 2 1 255\n1 2 3\n").is_none());
-        // a raster that fits only before the channel multiplication, and one whose
-        // header offset pushes the slice end past usize::MAX
         assert!(Image::from_ppm(b"P6 4611686018427387904 2 255\n").is_none());
         assert!(Image::from_ppm(b"P6 6148914691236517205 1 255\n").is_none());
         assert!(Image::from_ppm(b"P3 4294967296 4294967296 255\n").is_none());
@@ -649,7 +686,6 @@ mod tests {
 
     #[test]
     fn vnc_info_colour_map_and_pixel_widths() {
-        // one-byte masks scale by one, like the VNC colour maps real servers send
         let mut info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
         assert_eq!(info.bytes_per_pixel(), 4);
         info.set_colour(3, 10, 20, 30);
@@ -749,7 +785,6 @@ mod tests {
         vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &rle);
         assert_eq!(image.get(1, 1), [1, 2, 3]);
 
-        // two short runs: each stops before the tile is full
         let short_runs = [128u8, 1, 2, 3, 1, 4, 5, 6, 1];
         vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &short_runs);
         assert_eq!(image.get(0, 0), [1, 2, 3]);
@@ -899,8 +934,11 @@ mod abi_tests {
             image_destroy(read_back);
             libc::unlink(path.as_ptr());
 
-            let unsupported = CString::new("/tmp/os-autoinst-core-abi-test.bmp").unwrap();
+            let unsupported = CString::new("/tmp/os-autoinst-core-abi-test.gif").unwrap();
             assert_eq!(image_write(image, unsupported.as_ptr()), -1);
+            let empty = image_new(0, 0);
+            assert_eq!(image_write(empty, unsupported.as_ptr()), -2);
+            image_destroy(empty);
             let unwritable = CString::new("/nonexistent/os-autoinst-core.png").unwrap();
             assert_eq!(image_write(image, unwritable.as_ptr()), 0);
             image_destroy(image);
@@ -979,15 +1017,15 @@ mod abi_tests {
             assert_eq!((b, g, r), (30, 20, 10));
 
             let target = image_new(8, 8);
-            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, 0, 2, 2);
-            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, -1, 0, 2, 2);
-            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, -1, 2, 2);
-            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), info, 0, 8, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), 4, info, 0, 0, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), 4, info, -1, 0, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), 4, info, 0, -1, 2, 2);
+            image_fill_pixel(target, [0u8, 0, 0, 0].as_ptr(), 4, info, 0, 8, 2, 2);
             let raw = vec![0u8; 8 * 8 * 4];
-            image_map_raw_data(target, raw.as_ptr(), 0, 0, 8, 8, info);
+            image_map_raw_data(target, raw.as_ptr(), raw.len(), 0, 0, 8, 8, info);
             let rgb555 = [0u8; 8 * 8 * 2];
-            image_map_raw_data_rgb555(target, rgb555.as_ptr());
-            image_map_raw_data_uyvy(target, rgb555.as_ptr());
+            image_map_raw_data_rgb555(target, rgb555.as_ptr(), rgb555.len());
+            image_map_raw_data_uyvy(target, rgb555.as_ptr(), rgb555.len());
             let mut zrle = vec![1u8, 0, 0, 0, 0];
             let used =
                 image_map_raw_data_zrle(target, 0, 0, 2, 2, info, zrle.as_mut_ptr(), zrle.len());
@@ -996,6 +1034,32 @@ mod abi_tests {
             image_map_raw_data_ast2100(target, ast.as_ptr(), ast.len());
             image_destroy(target);
             vncinfo_destroy(info);
+        }
+    }
+
+    #[test]
+    fn short_buffers_and_out_of_range_pixels_are_rejected_without_reading() {
+        unsafe {
+            let image = image_new(4, 4);
+            let info = image_vncinfo(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
+            let short = [0u8; 4];
+            assert_eq!(image_map_raw_data(image, short.as_ptr(), short.len(), 0, 0, 4, 4, info), -1);
+            assert_eq!(image_fill_pixel(image, short.as_ptr(), 0, info, 0, 0, 1, 1), -1);
+            assert_eq!(image_map_raw_data_rgb555(image, short.as_ptr(), 0), -1);
+            assert_eq!(image_map_raw_data_uyvy(image, short.as_ptr(), 0), -1);
+            let (mut b, mut g, mut r) = (1, 1, 1);
+            image_get_pixel(image, -1, 0, &mut b, &mut g, &mut r);
+            assert_eq!((b, g, r), (0, 0, 0));
+            image_get_pixel(image, 4, 0, &mut b, &mut g, &mut r);
+            assert_eq!((b, g, r), (0, 0, 0));
+            image_get_pixel(image, 0, 4, &mut b, &mut g, &mut r);
+            assert_eq!((b, g, r), (0, 0, 0));
+            image_get_pixel(image, 0, -1, &mut b, &mut g, &mut r);
+            assert_eq!((b, g, r), (0, 0, 0));
+            image_destroy(std::ptr::null_mut());
+            vncinfo_destroy(std::ptr::null_mut());
+            vncinfo_destroy(info);
+            image_destroy(image);
         }
     }
 

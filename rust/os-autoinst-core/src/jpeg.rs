@@ -118,13 +118,22 @@ unsafe fn resolve(library: *mut c_void, symbol: &str) -> Option<*mut c_void> {
     }
 }
 
+fn when_missing(loaded: Option<TurboJpeg>) -> Option<TurboJpeg> {
+    if loaded.is_none() {
+        eprintln!("warning: libturbojpeg is not available; JPEG decoding falls back to the image crate and may differ from libjpeg-turbo");
+    }
+    loaded
+}
+
 pub fn library() -> Option<&'static TurboJpeg> {
     static LIBRARY: OnceLock<Option<TurboJpeg>> = OnceLock::new();
     LIBRARY
         .get_or_init(|| {
-            ["libturbojpeg.so.0", "libturbojpeg.so"]
-                .iter()
-                .find_map(|name| TurboJpeg::load(name))
+            when_missing(
+                ["libturbojpeg.so.0", "libturbojpeg.so"]
+                    .iter()
+                    .find_map(|name| TurboJpeg::load(name)),
+            )
         })
         .as_ref()
 }
@@ -199,6 +208,12 @@ mod tests {
         std::fs::read(path).expect("fixture readable")
     }
 
+    fn turbo() -> Option<TurboJpeg> {
+        ["libturbojpeg.so.0", "libturbojpeg.so"]
+            .iter()
+            .find_map(|name| TurboJpeg::load(name))
+    }
+
     fn ustreamer_jpeg() -> Vec<u8> {
         let raw = fixture("ustreamer-shared-no-signal");
         let used = u64::from_le_bytes(raw[24..32].try_into().unwrap()) as usize;
@@ -224,10 +239,14 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_library_warns_but_stays_usable_by_the_fallback() {
+        assert!(when_missing(None).is_none());
+        assert!(when_missing(turbo()).is_some());
+    }
+
+    #[test]
     fn a_dropped_library_is_closed() {
-        let loaded = ["libturbojpeg.so.0", "libturbojpeg.so"]
-            .iter()
-            .find_map(|name| TurboJpeg::load(name));
+        let loaded = turbo();
         assert!(loaded.is_some(), "a second instance loads and closes");
     }
 

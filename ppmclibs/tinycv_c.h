@@ -53,12 +53,12 @@ void tinycv_vncinfo_destroy(VNCInfo *info);
 void tinycv_vncinfo_get_color(VNCInfo *info, unsigned index, long *blue, long *green, long *red);
 void tinycv_vncinfo_set_color(VNCInfo *info, unsigned index, unsigned red, unsigned green, unsigned blue);
 
-void tinycv_image_fill_pixel(Image *image, const unsigned char *data, VNCInfo *info, long x, long y, long width,
-                             long height);
-void tinycv_image_map_raw_data(Image *image, const unsigned char *data, unsigned x, unsigned y, unsigned width,
-                               unsigned height, VNCInfo *info);
-void tinycv_image_map_raw_data_rgb555(Image *image, const unsigned char *data);
-void tinycv_image_map_raw_data_uyvy(Image *image, const unsigned char *data);
+int tinycv_image_fill_pixel(Image *image, const unsigned char *data, size_t data_length, VNCInfo *info, long x,
+                            long y, long width, long height);
+int tinycv_image_map_raw_data(Image *image, const unsigned char *data, size_t data_length, unsigned x, unsigned y,
+                              unsigned width, unsigned height, VNCInfo *info);
+int tinycv_image_map_raw_data_rgb555(Image *image, const unsigned char *data, size_t data_length);
+int tinycv_image_map_raw_data_uyvy(Image *image, const unsigned char *data, size_t data_length);
 long tinycv_image_map_raw_data_zrle(Image *image, long x, long y, long width, long height, VNCInfo *info,
                                     unsigned char *data, size_t length);
 void tinycv_image_map_raw_data_ast2100(Image *image, const unsigned char *data, size_t length);

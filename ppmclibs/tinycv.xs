@@ -107,8 +107,10 @@ int
 write(tinycv::Image self, const char *file)
   CODE:
     RETVAL = tinycv_image_write(self, file);
-    if (RETVAL < 0)
+    if (RETVAL == -1)
         croak("Could not write image '%s': unsupported file format", file);
+    if (RETVAL == -2)
+        croak("Could not write image '%s': empty image", file);
 
   OUTPUT:
     RETVAL
@@ -162,14 +164,20 @@ copyrect(tinycv::Image self, long x, long y, long width, long height)
     RETVAL
 
 void
-map_raw_data(tinycv::Image self, unsigned char *data, unsigned int x, unsigned int y, unsigned int w, unsigned int h, tinycv::VNCInfo info)
+map_raw_data(tinycv::Image self, SV *data, unsigned int x, unsigned int y, unsigned int w, unsigned int h, tinycv::VNCInfo info)
   CODE:
-    tinycv_image_map_raw_data(self, data, x, y, w, h, info);
+    STRLEN len;
+    unsigned char *buf = (unsigned char *)SvPVbyte(data, len);
+    if (tinycv_image_map_raw_data(self, buf, len, x, y, w, h, info) < 0)
+        croak("map_raw_data: data is shorter than %ux%u pixels", w, h);
 
 void
-map_raw_data_rgb555(tinycv::Image self, unsigned char *data)
+map_raw_data_rgb555(tinycv::Image self, SV *data)
   CODE:
-    tinycv_image_map_raw_data_rgb555(self, data);
+    STRLEN len;
+    unsigned char *buf = (unsigned char *)SvPVbyte(data, len);
+    if (tinycv_image_map_raw_data_rgb555(self, buf, len) < 0)
+        croak("map_raw_data_rgb555: data is shorter than the image");
 
 void
 map_raw_data_ast2100(tinycv::Image self, unsigned char *data, size_t len)
@@ -185,14 +193,20 @@ map_raw_data_zrle(tinycv::Image self, long x, long y, long w, long h, tinycv::VN
     RETVAL
 
 void
-fill_pixel(tinycv::Image self, unsigned char *data, tinycv::VNCInfo info, long x, long y, long w, long h)
+fill_pixel(tinycv::Image self, SV *data, tinycv::VNCInfo info, long x, long y, long w, long h)
   CODE:
-    tinycv_image_fill_pixel(self, data, info, x, y, w, h);
+    STRLEN len;
+    unsigned char *buf = (unsigned char *)SvPVbyte(data, len);
+    if (tinycv_image_fill_pixel(self, buf, len, info, x, y, w, h) < 0)
+        croak("fill_pixel: data is shorter than one pixel");
 
 void
-map_raw_data_uyvy(tinycv::Image self, unsigned char *data)
+map_raw_data_uyvy(tinycv::Image self, SV *data)
   CODE:
-    tinycv_image_map_raw_data_uyvy(self, data);
+    STRLEN len;
+    unsigned char *buf = (unsigned char *)SvPVbyte(data, len);
+    if (tinycv_image_map_raw_data_uyvy(self, buf, len) < 0)
+        croak("map_raw_data_uyvy: data is shorter than the image");
 
 void
 blend(tinycv::Image self, tinycv::Image source, long x, long y)

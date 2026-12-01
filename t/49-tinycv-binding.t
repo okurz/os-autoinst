@@ -68,6 +68,8 @@ subtest 'image construction and pixel operations' => sub {
 
     my $difference = $image->absdiff(tinycv::new(4, 3));
     is_deeply [$difference->get_pixel(1, 1)], [255, 255, 255], 'absdiff against black is white';
+    is_deeply [$image->get_pixel(-1, 0)], [0, 0, 0], 'a pixel left of the image reads as zero instead of aborting';
+    is_deeply [$image->get_pixel(99, 99)], [0, 0, 0], 'a pixel outside the image reads as zero';
 
     my $target = tinycv::new(6, 5);
     $target->blend($image, 0, 0);
@@ -88,8 +90,16 @@ subtest 'PPM and file round trips' => sub {
     ok $image->write($png), 'PNG written';
     is tinycv::read($png)->similarity($image), 1_000_000, 'written PNG decodes back';
     ok $image->write("$directory/frame.ppm"), 'PPM written';
-    throws_ok { $image->write("$directory/frame.bmp") } qr/Could not write image '.*frame\.bmp': unsupported file format/,
+    ok $image->write("$directory/frame.jpg"), 'JPEG written';
+    is_deeply [tinycv::read("$directory/frame.jpg")->xres, tinycv::read("$directory/frame.jpg")->yres], [3, 2],
+      'written JPEG decodes back to the same size';
+    ok $image->write("$directory/frame.bmp"), 'BMP written';
+    is_deeply [tinycv::read("$directory/frame.bmp")->xres, tinycv::read("$directory/frame.bmp")->yres], [3, 2],
+      'written BMP decodes back to the same size';
+    throws_ok { $image->write("$directory/frame.gif") } qr/Could not write image '.*frame\.gif': unsupported file format/,
       'unsupported extension croaks like the C++ exception did';
+    throws_ok { tinycv::new(0, 0)->write("$directory/empty.png") } qr/Could not write image '.*empty\.png': empty image/,
+      'an empty image croaks like the C++ exception did';
 
     my $thumbnails = "$directory/thumbs";
     make_path("$thumbnails/.thumbs");
@@ -125,14 +135,23 @@ subtest 'VNC colour map and raw data mappers' => sub {
     $image->map_raw_data($raw, 0, 0, 4, 4, $info);
     is_deeply [$image->get_pixel(0, 0)], [0, 13, 26], 'map_raw_data writes the first pixel';
 
-    $image->map_raw_data_rgb555((pack 'C*', 0x1f, 0x00, 0xe0, 0x03));
+    $image->map_raw_data_rgb555(pack 'C*', 0x1f, 0x00, 0xe0, 0x03, (0) x 28);
     is_deeply [$image->get_pixel(0, 0)], [248, 0, 0], 'RGB555 maps its highest value to blue';
-    $image->map_raw_data_uyvy((pack 'C*', 128, 100, 128, 200));
+    $image->map_raw_data_uyvy(pack 'C*', 128, 100, 128, 200, (0) x 28);
     isnt "@{[$image->get_pixel(0, 0)]}", "@{[$image->get_pixel(1, 0)]}", 'UYVY maps neighbouring pixels differently';
 
     my $zrle = pack 'C*', 1, 1, 2, 3;
     is $image->map_raw_data_zrle(0, 0, 2, 2, $info, $zrle, length $zrle), 4, 'ZRLE reports the bytes it used';
     is_deeply [$image->get_pixel(1, 1)], [1, 2, 3], 'ZRLE solid tile written';
+
+    throws_ok { $image->map_raw_data((pack 'C4', 0, 0, 0, 0), 0, 0, 4, 4, $info) }
+    qr/map_raw_data: data is shorter than 4x4 pixels/, 'a short raw buffer is rejected instead of over-read';
+    throws_ok { $image->fill_pixel('', $info, 0, 0, 1, 1) } qr/fill_pixel: data is shorter than one pixel/,
+      'a short pixel buffer is rejected';
+    throws_ok { $image->map_raw_data_rgb555('xx') } qr/map_raw_data_rgb555: data is shorter/,
+      'a short RGB555 buffer is rejected';
+    throws_ok { $image->map_raw_data_uyvy('xx') } qr/map_raw_data_uyvy: data is shorter/,
+      'a short UYVY buffer is rejected';
 
     my $ast2100 = pack 'C*', 0, 0, 0, 0;
     stderr_like {
