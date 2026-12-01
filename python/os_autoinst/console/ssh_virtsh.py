@@ -4,124 +4,38 @@
 
 from __future__ import annotations
 
-import re
 from typing import override
 
 from os_autoinst import log
-from os_autoinst.backend.errors import BackendError
 from os_autoinst.backend.qemu import OVMF_LOCATIONS
 from os_autoinst.console.base import Console
 from os_autoinst.console.ssh_screen import SshScreen
+from os_autoinst.console.virsh_commands import MIN_CMD_OUTPUT_PARTS, VirshCommandMixin
+from os_autoinst.console.virsh_domain_xml import DomainXml, domain_id, masked_xml
+from os_autoinst.console.virsh_errors import SshVirtshError
+from os_autoinst.console.virsh_lifecycle import VirshLifecycleMixin
+
+__all__ = [
+    "DEFAULT_SERIAL_DEVICE",
+    "DEFAULT_SERIAL_PORT",
+    "DEFAULT_SSH_PORT",
+    "MIN_CMD_OUTPUT_PARTS",
+    "DomainXml",
+    "SshVirtsh",
+    "SshVirtshError",
+    "SshVirtshSUT",
+]
 
 DEFAULT_SSH_PORT = 22
 DEFAULT_SERIAL_PORT = 1
 DEFAULT_SERIAL_DEVICE = "console"
-MIN_CMD_OUTPUT_PARTS = 3
-DOMAIN_ID_PATTERN = re.compile(r"<domain\b[^>]*\bid=['\"]([^'\"]+)['\"]")
 UEFI_FIRMWARE_LOCATIONS_NO_SECURE_BOOT = [
     "/usr/share/qemu/ovmf-x86_64-4m-code.bin",
     "/usr/share/qemu/ovmf-x86_64-ms-code.bin",
 ]
 
 
-class SshVirtshError(BackendError):
-    """Raised on sshVirtsh console operations errors."""
-
-
-class DomainXml:
-    """Builder for libvirt domain XML configurations mirroring consoles/sshVirtsh.pm."""
-
-    def __init__(
-        self,
-        name: str,
-        params: dict[str, object] | None = None,
-    ) -> None:
-        """Initialize domain XML with core parameters."""
-        p = params or {}
-        self.name = name
-        self.vmm_family = str(p.get("vmm_family", "kvm"))
-        self.vmm_type = str(p.get("vmm_type", "hvm"))
-        self.arch = str(p.get("arch", ""))
-        self.firmware = str(p.get("firmware", "efi"))
-        self.uefi = bool(p.get("uefi"))
-        self.loader = str(p.get("loader", ""))
-        self.description = str(p.get("description", ""))
-        raw_mem = p.get("memory")
-        if not raw_mem:
-            msg = "Need variable QEMURAM"
-            raise SshVirtshError(msg)
-        self.memory = int(raw_mem)
-        raw_vcpu = p.get("vcpu")
-        if not raw_vcpu:
-            msg = "Need variable QEMUCPUS"
-            raise SshVirtshError(msg)
-        self.vcpu = int(raw_vcpu)
-        self.devices: list[str] = []
-
-    def add_pty(self, port: int = 0) -> None:
-        """Add PTY console device."""
-        self.devices.append(f"<console type='pty'><target type='serial' port='{port}'/></console>")
-
-    def add_vnc(self, password: str | None = None) -> None:
-        """Add VNC graphics device."""
-        pw_attr = f" passwd='{password}'" if password else ""
-        self.devices.append(f"<graphics type='vnc' port='-1' autoport='yes'{pw_attr}/>")
-
-    def add_disk(
-        self,
-        file_path: str = "/var/lib/libvirt/images/disk.qcow2",
-        dev: str = "vda",
-    ) -> None:
-        """Add disk device."""
-        self.devices.append(
-            f"<disk type='file' device='disk'><driver name='qemu' type='qcow2'/>"
-            f"<source file='{file_path}'/><target dev='{dev}' bus='virtio'/></disk>"
-        )
-
-    def add_interface(self, mac: str | None = None) -> None:
-        """Add user network interface."""
-        mac_tag = f"<mac address='{mac}'/>" if mac else ""
-        self.devices.append(f"<interface type='user'>{mac_tag}<model type='virtio'/></interface>")
-
-    def to_string(self) -> str:
-        """Render the full XML string."""
-        os_attrs = f" firmware='{self.firmware}'" if self.uefi and self.vmm_family == "vmware" else ""
-        arch_attr = f" arch='{self.arch}'" if self.vmm_family == "vmware" else ""
-        kernel = (
-            "<kernel>/usr/lib/grub2/x86_64-xen/grub.xen</kernel>"
-            if self.vmm_family == "xen" and self.vmm_type == "linux"
-            else ""
-        )
-        features = "".join(f"<{feature}/>" for feature in self._features())
-        on_reboot = "  <on_reboot>destroy</on_reboot>\n" if self.vmm_family in {"xen", "kvm"} else ""
-        devs = "\n    ".join(self.devices)
-        return (
-            f"<domain type='{self.vmm_family}'>\n"
-            f"  <name>{self.name}</name>\n"
-            f"  <description>{self.description}</description>\n"
-            f"  <memory unit='MiB'>{self.memory}</memory>\n"
-            f"  <vcpu>{self.vcpu}</vcpu>\n"
-            f"  <os{os_attrs}><type{arch_attr}>{self.vmm_type}</type>{kernel}{self._loader_element()}</os>\n"
-            f"  <features>{features}</features>\n"
-            f"{on_reboot}"
-            f"  <devices>\n    {devs}\n  </devices>\n"
-            f"</domain>"
-        )
-
-    def _loader_element(self) -> str:
-        """Return the UEFI loader element, or an empty string without one."""
-        if not self.loader:
-            return ""
-        return f"<loader>{self.loader}</loader>"
-
-    def _features(self) -> list[str]:
-        """Return the libvirt CPU features required for a clean guest shutdown."""
-        if self.arch == "s390x":
-            return ["apic", "pae"]
-        return ["acpi", "apic", "pae"]
-
-
-class SshVirtsh(Console):
+class SshVirtsh(VirshLifecycleMixin, VirshCommandMixin, Console):
     """Hypervisor virsh console management object."""
 
     def __init__(
@@ -263,135 +177,15 @@ class SshVirtsh(Console):
         """Return the current domain XML rendered as a string."""
         return self._get_xml().to_string()
 
-    def run_cmd(self, cmd: str, domain: str = "default", **kwargs: object) -> object:
-        """Run cmd on the hypervisor host through the backend over SSH."""
-        run_ssh_cmd = self._backend_method("run_ssh_cmd")
-        credentials = self.get_ssh_credentials(domain)
-        return run_ssh_cmd(cmd, **credentials, **kwargs)
-
-    def _backend_method(self, name: str) -> object:
-        """Return one backend method, refusing to continue without a usable backend."""
-        backend = self.backend
-        if backend is None:
-            msg = "No backend available to run svirt console operations"
-            raise SshVirtshError(msg)
-        method = getattr(backend, name, None)
-        if not callable(method):
-            msg = f"Backend does not support {name}"
-            raise SshVirtshError(msg)
-        return method
-
-    def run_cmd_retrying_on_timeouts(self, command: str, *args: object, **kwargs: object) -> object:
-        """Run command, retrying if timeout occurs."""
-        attempts = int(self.variables.get("SVIRT_ASSET_DOWNLOAD_ATTEMPTS", 1))
-        attempt = 1
-        while True:
-            try:
-                return self.run_cmd(command, *args, **kwargs)
-            except Exception as exc:
-                if attempt >= attempts or "LIBSSH2_ERROR_TIMEOUT" not in str(exc):
-                    raise
-                attempt += 1
-                log.diag(f"Retrying '{command}' after running into timeout (attempt {attempt} of {attempts})")
-                self._backend_method("close_ssh_connections")()
-
-    def get_cmd_output(self, cmd: str, args: dict[str, object] | None = None) -> object:
-        """Run command and return its stdout or stdout and stderr."""
-        params = args or {}
-        run_ssh_cmd = self._backend_method("run_ssh_cmd")
-        credentials = self.get_ssh_credentials(str(params.get("domain", "default")))
-        ret = run_ssh_cmd(cmd, **credentials, timeout=params.get("timeout"), wantarray=True)
-        if not isinstance(ret, (list, tuple)) or len(ret) < MIN_CMD_OUTPUT_PARTS:
-            msg = f"Unexpected run_ssh_cmd result for '{cmd}': {ret!r}"
-            raise SshVirtshError(msg)
-        stdout, stderr = ret[1], ret[2]
-        return [stdout, stderr] if params.get("wantarray") else stdout
-
-    def attach_to_running(self, args: object = None) -> None:
-        """Attach to an already running VM."""
-        name = args.get("name") if isinstance(args, dict) else args
-        if name:
-            self.name = str(name)
-        self._backend_method("start_serial_grab")(self.name)
-        stop_vm_arg = args.get("stop_vm") if isinstance(args, dict) else False
-        if not stop_vm_arg:
-            self.variables["SVIRT_KEEP_VM_RUNNING"] = 1
-
-    def stop_vm(self) -> None:
-        """Stop VM via backend."""
-        self._backend_method("do_stop_vm_svirt")()
-
-    def virsh(self) -> str:
-        """Return the virsh command prefix including a remote VMM connection."""
-        command = "virsh"
-        remote = self.variables.get("VMWARE_REMOTE_VMM")
-        if remote:
-            command = f"{command} {remote}"
-        return command
-
     @staticmethod
     def _domain_id(config: object) -> str:
         """Return the id attribute of the libvirt domain in dumpxml output."""
-        match = DOMAIN_ID_PATTERN.search(str(config))
-        return match.group(1) if match else ""
+        return domain_id(config)
 
     @staticmethod
     def _masked_xml(xml_data: str) -> str:
         """Return domain XML with graphics passwords masked for logging."""
-        return re.sub(r"(passwd=')[^']*(')", r"\1[masked]\2", xml_data)
-
-    def define_and_start(self, **kwargs: object) -> None:
-        """Define the domain in libvirt, start it and remember its VM id."""
-        if self.vmm_family == "vmware":
-            msg = (
-                "VMware provisioning is not ported to the Python console; "
-                "refusing to define the domain on the wrong hypervisor"
-            )
-            raise SshVirtshError(msg)
-        run_ssh = self._backend_method("run_ssh")
-        xml_data = self.domain_xml_string()
-        xml_file = f"/var/lib/libvirt/images/{self.name}.xml"
-        log.diag(f"Creating libvirt configuration file {xml_file}:\n{self._masked_xml(xml_data)}")
-        ssh, chan = run_ssh(f"cat > {xml_file}", keep_open=True, **self.get_ssh_credentials())
-        if not chan.write(xml_data):
-            ssh.die_with_error()
-        chan.send_eof()
-        chan.close()
-
-        if kwargs.get("pre_cleanup", True):
-            self._backend_method("do_stop_vm_svirt")()
-
-        virsh = self.virsh()
-        ret, _stdout, stderr = self.run_cmd(f"{virsh} define {xml_file}", wantarray=True)
-        if ret:
-            detail = self._masked_xml(str(stderr or "").rstrip()) or f"exit code {ret}"
-            msg = f"virsh define failed: {detail}"
-            raise SshVirtshError(msg)
-
-        ret = self.run_cmd(f"{virsh} start {self.name} 2> >(tee /tmp/os-autoinst-{self.name}-stderr.log >&2)")
-        log.diag(f"Dump actually used libvirt configuration file {'(broken)' if ret else '(working)'}")
-        config = self.get_cmd_output(f"{virsh} dumpxml {self.name}")
-        if ret:
-            msg = f"virsh start failed: {ret}\n\nvirsh domain XML:\n{self._masked_xml(str(config))}"
-            raise SshVirtshError(msg)
-        vm_id = self._domain_id(config)
-        if not vm_id and self.variables.get("VMWARE_VNC_OVER_WS"):
-            msg = (
-                "virsh domain XML does not specify VM ID which is required from VNC over WebSockets:\n"
-                f"{self._masked_xml(str(config))}"
-            )
-            raise SshVirtshError(msg)
-        self.variables["VIRSH_VM_ID"] = vm_id
-
-        self.start_serial_grab()
-
-    def start_serial_grab(self) -> None:
-        """Start serial grab on backend."""
-        self._backend_method("start_serial_grab")(self.name)
-
-    def stop_serial_grab(self) -> None:
-        """Stop serial grab on backend."""
-        self._backend_method("stop_serial_grab")(self.name)
+        return masked_xml(xml_data)
 
 
 class SshVirtshSUT(Console):
