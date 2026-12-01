@@ -40,7 +40,7 @@ RUNNER = textwrap.dedent(
       lf failok log_name public nocheck quiet output type_command proceed_on_failure check
       check_typing_cmd buffer_size no_regex record_output record_command capture_name
       internal_marker marker_pattern hold_duration button clicktime dclick mousehide point_id
-      stilltime interval allow_regex name run_args reload_needles prefix no_quotes);
+      stilltime interval allow_regex name run_args reload_needles);
 
     sub _split_args (@args) {
         my $count = scalar @args;
@@ -392,13 +392,15 @@ class PerlHost:
         if name not in perl_forwarders.VARIABLES.get(module, ()):
             msg = f"variable &{module}::{name} is not forwarded"
             raise RuntimeError(msg)
-        mod = importlib.import_module(f"os_autoinst.{module}")
-        value = getattr(mod, name)
+        holder = perl_forwarders.VARIABLE_MODULE.get(module, module)
+        mod = importlib.import_module(f"os_autoinst.{holder}")
+        attribute = perl_forwarders.VARIABLE_ATTRIBUTES.get(module, {}).get(name, name)
+        value = getattr(mod, attribute)
         rest = args[1:]
         key = str(rest[0]) if rest else ""
         handlers: dict[str, Callable[[], object]] = {
             "get_variable": lambda: self._variable_result(module, value),
-            "set_variable": lambda: setattr(mod, name, self._callable_args(rest[0])),
+            "set_variable": lambda: setattr(mod, attribute, self._callable_args(rest[0])),
             "get_variable_key": lambda: self._variable_result(module, value.get(key)),
             "set_variable_key": lambda: value.__setitem__(key, self._callable_args(rest[1])),
             "delete_variable_key": lambda: self._variable_result(module, value.pop(key, None)),

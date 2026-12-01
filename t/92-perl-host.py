@@ -68,7 +68,9 @@ def test_forwarder_render_and_write(tmp_path: Path) -> None:
     assert "our $serialdev;" in testapi_source
     assert "our %cmd;" in testapi_source
     assert "our $distri;" in testapi_source
-    assert "$password = _rpc('get_password')" in testapi_source
+    assert "tie $password, 'testapi::Variable', 'testapi', 'password';" in testapi_source
+    assert "tie %cmd, 'testapi::Variable', 'testapi', 'cmd';" in testapi_source
+    assert "$serialdev %cmd" in testapi_source
     assert "die $response->{error}" in testapi_source
     assert "sub mutex_create (@args)" in perl_forwarders.render("lockapi")
     assert "our @EXPORT = qw();" in perl_forwarders.render("basetest")

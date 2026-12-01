@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import autotest, needle, perl_forwarders, perl_host, testapi
+from os_autoinst import autotest, needle, perl_forwarders, perl_host, testapi, testapi_vars
 
 MAIN_PM = textwrap.dedent(
     """
@@ -23,6 +23,8 @@ MAIN_PM = textwrap.dedent(
     use sample;
     use testapi;
     use utils;
+    use var_module;
+    use named_module;
 
     my @gen_params;
     osutils::gen_params(\\@gen_params, 'name', 'a value');
@@ -30,6 +32,11 @@ MAIN_PM = textwrap.dedent(
     my @dd_params;
     osutils::dd_gen_params(\\@dd_params, 'name', 'b value');
     testapi::set_var('DD_GEN_PARAMS', join('|', @dd_params));
+    my @named_params;
+    osutils::gen_params(\\@named_params, 'c', '3', prefix => '+');
+    testapi::set_var('GEN_PARAMS_NAMED', join('|', @named_params));
+    testapi::set_var('prefix', 'a-plain-variable-name');
+    testapi::set_var('PREFIX_VALUE', testapi::get_var('prefix'));
     testapi::set_var('FIND_BIN_NONE', defined osutils::find_bin('/bin', 'no-such-binary') ? 1 : 0);
 
     testapi::set_var('FIND_BIN', osutils::find_bin('/bin', 'no-such-binary', 'sh'));
@@ -115,6 +122,43 @@ READER_PM = textwrap.dedent(
     """
 ).lstrip()
 
+VAR_MODULE_PM = textwrap.dedent(
+    """
+    package var_module;
+    use feature 'signatures';
+    use testapi;
+    sub run ($self) {
+        testapi::set_var('SERIALDEV_BEFORE', defined $serialdev ? $serialdev : 'undef');
+        $serialdev = 'sshserial';
+        testapi::set_var('SERIALDEV_READ', $serialdev);
+        testapi::set_var('SERIALDEV_GETTER', testapi::get_serialdev() // 'undef');
+        my $cmd_key = 'probe';
+        $cmd{$cmd_key} = 'cmd-value';
+        testapi::set_var('CMD_PROBE', $cmd{$cmd_key} // 'undef');
+        $password = 'new-password';
+        testapi::set_var('PASSWORD_GETTER', testapi::get_password() // 'undef');
+        testapi::set_var('REALNAME_DEFINED', defined $realname ? 1 : 0);
+        return 1;
+    }
+    1;
+    """
+).lstrip()
+
+NAMED_MODULE_PM = textwrap.dedent(
+    """
+    package named_module;
+    use feature 'signatures';
+    use testapi qw(send_key %cmd);
+    sub run ($self) {
+        my $cmd_key = 'from_named';
+        $cmd{$cmd_key} = 'named-value';
+        testapi::set_var('NAMED_CMD', $cmd{$cmd_key} // 'undef');
+        return defined &send_key ? 1 : 0;
+    }
+    1;
+    """
+).lstrip()
+
 NOEXPORT_PM = textwrap.dedent(
     """
     package noexport;
@@ -141,7 +185,6 @@ REASSIGN_PM = textwrap.dedent(
             cb => sub { push @calls, 'cb' }, or => sub { push @calls, 'or' },
         });
         testapi::set_var('ATTEMPT_CB', scalar @calls);
-        testapi::set_var('ATTEMPT_UNCALLED', sub { push @calls, 'never' } ? 1 : 1);
         testapi::set_var('HANDLER_CHANGED', needle::get_cleanuphandler() == $needle::cleanuphandler ? 1 : 0);
         return 1;
     }
@@ -166,14 +209,20 @@ def _start_host(tmp_path: Path) -> perl_host.PerlHost:
         ("reader", READER_PM),
         ("reassign", REASSIGN_PM),
         ("noexport", NOEXPORT_PM),
+        ("var_module", VAR_MODULE_PM),
+        ("named_module", NAMED_MODULE_PM),
     )
     for name, source in sources:
         (class_dir / f"{name}.pm").write_text(source, encoding="utf-8")
     host = perl_host.PerlHost(casedir=tmp_path, productdir=class_dir)
     host.start()
-    main_pm = tmp_path / "main.pm"
-    main_pm.write_text(MAIN_PM, encoding="utf-8")
-    assert host.load_main(main_pm)["status"] == "ok"
+    try:
+        main_pm = tmp_path / "main.pm"
+        main_pm.write_text(MAIN_PM, encoding="utf-8")
+        assert host.load_main(main_pm)["status"] == "ok"
+    except Exception:
+        host.close()
+        raise
     return host
 
 
@@ -249,9 +298,12 @@ def test_non_json_objects_are_dropped_from_replies() -> None:
 
 def test_declared_variables_exist_on_the_python_side() -> None:
     for module, names in perl_forwarders.VARIABLES.items():
-        target = importlib.import_module(f"os_autoinst.{module}")
+        holder = perl_forwarders.VARIABLE_MODULE.get(module, module)
+        target = importlib.import_module(f"os_autoinst.{holder}")
+        attributes = perl_forwarders.VARIABLE_ATTRIBUTES.get(module, {})
         for name in names:
-            assert hasattr(target, name), f"{module}.{name} is declared but missing in Python"
+            attribute = attributes.get(name, name)
+            assert hasattr(target, attribute), f"{module}.{name} ({attribute}) is missing in Python"
 
 
 def test_every_generated_forwarder_compiles(tmp_path: Path) -> None:
@@ -268,11 +320,23 @@ def test_every_generated_forwarder_compiles(tmp_path: Path) -> None:
 def test_variable_allowlist_is_declared() -> None:
     assert perl_forwarders.VARIABLES["needle"] == ("needles", "tags", "cleanuphandler")
     assert perl_forwarders.VARIABLES["osutils"] == ()
+    assert perl_forwarders.VARIABLES["testapi"] == ("realname", "username", "password", "serialdev", "cmd")
+    assert perl_forwarders.VARIABLE_ATTRIBUTES["testapi"]["serialdev"] == "_serialdev"
+    testapi_source = perl_forwarders.render("testapi")
+    assert "tie $serialdev, 'testapi::Variable'" in testapi_source
+    assert "tie %cmd, 'testapi::Variable'" in testapi_source
+    assert "$serialdev %cmd" in testapi_source
     source = perl_forwarders.render("needle")
     assert "tie $cleanuphandler, 'needle::Variable'" in source
     assert "tie %tags, 'needle::Variable'" in source
     assert "sub set_cleanuphandler ($value)" in source
     assert "sub get_cleanuphandler ()" in source
+
+
+def test_plain_scalar_accessor_is_generated() -> None:
+    getter, setter = perl_forwarders._accessor("direct_output", "$", frozenset())  # ruff: ignore[private-member-access]
+    assert getter == "sub get_direct_output () { _rpc('get_variable', 'direct_output') }\n"
+    assert setter == "sub set_direct_output ($value) { _rpc('set_variable', 'direct_output', $value) }\n"
 
 
 def test_forwarded_call_reaches_python(host: perl_host.PerlHost) -> None:
@@ -286,6 +350,8 @@ def test_forwarded_subroutines_reach_python(host: perl_host.PerlHost) -> None:
     assert testapi.get_var("QV_WORDS") == "one,two,three"
     assert testapi.get_var("GEN_PARAMS") == "-name|'a value'"
     assert testapi.get_var("DD_GEN_PARAMS") == "--name|'b value'"
+    assert testapi.get_var("GEN_PARAMS_NAMED") == "+c|3"
+    assert testapi.get_var("PREFIX_VALUE") == "a-plain-variable-name"
     assert testapi.get_var("FIND_BIN_NONE") == 0
     assert testapi.get_var("FIND_BIN") == "/bin/sh"
     assert testapi.get_var("CLICK_POINT") == 1
@@ -335,6 +401,30 @@ def test_replaced_coderef_releases_the_old_handle(host: perl_host.PerlHost) -> N
     assert needle.cleanuphandler.handle != previous
     with pytest.raises(RuntimeError, match=f"unknown callback handle {previous}"):
         host.call_perl_callback(previous)
+
+
+def test_exported_variables_reach_python(host: perl_host.PerlHost) -> None:
+    testapi.set_serialdev("ttyS0")
+    testapi.set_password(None)
+    result = host.run_module("var_module")
+    assert result["status"] == "ok"
+    assert testapi.get_var("SERIALDEV_BEFORE") == "ttyS0"
+    assert testapi.get_var("SERIALDEV_READ") == "sshserial"
+    assert testapi.get_var("SERIALDEV_GETTER") == "sshserial"
+    assert testapi.get_serialdev() == "sshserial"
+    assert testapi.get_var("CMD_PROBE") == "cmd-value"
+    assert testapi_vars.cmd["probe"] == "cmd-value"
+    assert testapi.get_var("PASSWORD_GETTER") == "new-password"
+    assert testapi.get_password() == "new-password"
+    assert testapi.get_var("REALNAME_DEFINED") == 1
+
+
+def test_named_import_of_a_variable_reaches_python(host: perl_host.PerlHost) -> None:
+    result = host.run_module("named_module")
+    assert result["status"] == "ok"
+    assert result["ret"] == 1
+    assert testapi.get_var("NAMED_CMD") == "named-value"
+    assert testapi_vars.cmd["from_named"] == "named-value"
 
 
 def test_needle_exports_nothing_by_default(host: perl_host.PerlHost) -> None:
