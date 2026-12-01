@@ -51,6 +51,17 @@ def _clean_host_state() -> None:
     testapi.set_var("PERL_HOST_VAR", "from_python")
 
 
+def test_autotest_forwarder_routes_loadtest() -> None:
+    source = perl_forwarders.render("autotest")
+    assert "package autotest;" in source
+    assert "_rpc('loadtest'" in source
+
+
+def test_include_paths_contains_the_checkout_root(tmp_path: Path) -> None:
+    paths = perl_host.PerlHost()._include_paths(str(tmp_path))
+    assert str(Path(perl_host.__file__).resolve().parents[2]) in paths
+
+
 def test_forwarder_render_and_write(tmp_path: Path) -> None:
     for module in perl_forwarders.FORWARDER_MODULES:
         source = perl_forwarders.render(module)

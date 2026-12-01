@@ -176,6 +176,7 @@ RUNNER = textwrap.dedent(
 
 _DISPATCH_MODULES: dict[str, str] = {
     "testapi": "testapi",
+    "autotest": "autotest",
     "lockapi": "lockapi",
     "mmapi": "mmapi",
     "basetest": "basetest",
@@ -208,7 +209,8 @@ class PerlHost:
 
     def _include_paths(self, forwarder_dir: str) -> list[str]:
         """Return @INC entries, forwarders first so they shadow the Perl bodies."""
-        paths = [forwarder_dir, str(Path(__file__).resolve().parents[1])]
+        module_dir = Path(__file__).resolve()
+        paths = [forwarder_dir, str(module_dir.parents[1]), str(module_dir.parents[2])]
         if self.casedir:
             paths.insert(1, str(self.casedir))
             paths.insert(2, str(self.casedir / "lib"))
