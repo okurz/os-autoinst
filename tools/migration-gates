@@ -334,8 +334,8 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/26-video_stream.t" || return 1
-            python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py" \
-                t/88-video-stream-console.py
+            python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py,python/os_autoinst/console/video_commands.py,python/os_autoinst/console/video_frames.py,python/os_autoinst/console/video_input.py" \
+                t/103-video-stream-console.py t/103a-video-stream-frames.py t/103b-video-stream-input.py
             ;;
         s4-vnc)
             style_gates || return 1
