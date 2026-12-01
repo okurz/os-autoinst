@@ -4,8 +4,9 @@
 //! The differential corpus: every operation runs against the C++ implementation
 //! and this one, and images, vectors and scalars are compared byte for byte.
 
+use crate::golden::digest;
+use crate::golden::*;
 use crate::image::Image;
-use crate::legacy::*;
 use crate::vnc::VncInfo;
 use libc::{c_double, c_int, c_long, c_uchar, c_uint, size_t};
 use std::ffi::CString;
@@ -26,25 +27,17 @@ pub fn expect_equal<T: PartialEq + std::fmt::Debug>(
     panic!("differential mismatch in {function} on {input}");
 }
 
-pub unsafe fn rust_image(image: *mut Image) -> (c_long, c_long, Vec<u8>) {
+pub unsafe fn rust_image(image: *mut Image) -> (c_long, c_long, String) {
     let image = &*image;
     (
         image.width as c_long,
         image.height as c_long,
-        image.bgr.clone(),
+        digest(image.width as c_long, image.height as c_long, &image.bgr),
     )
 }
 
-pub unsafe fn legacy_image(image: *mut LegacyImage) -> (c_long, c_long, Vec<u8>) {
-    let mut width: c_long = 0;
-    let mut height: c_long = 0;
-    let mut len: size_t = 0;
-    let pixels = unsafe { legacy_image_raw_pixels(image, &mut width, &mut height, &mut len) };
-    (
-        width,
-        height,
-        unsafe { std::slice::from_raw_parts(pixels, len) }.to_vec(),
-    )
+pub unsafe fn legacy_image(image: *mut LegacyImage) -> (c_long, c_long, String) {
+    unsafe { legacy_raster(image) }
 }
 
 pub unsafe fn compare_image(
@@ -1137,5 +1130,6 @@ pub fn run_differential_corpus() {
         drop_pair(legacy_target, rust_target);
     }
 
+    crate::golden::verify_consumed();
     println!("ALL {checks} DIFFERENTIAL CHECKS PASSED!");
 }

@@ -86,16 +86,6 @@ add_custom_command(
     OUTPUT "${PREPROCESSED_XS_FILE}"
 )
 
-# finally create the tinycv library
-add_library(tinycv_legacy SHARED
-    tinycv_legacy.cc
-    tinycv_ast2100.cc
-)
-target_link_libraries(tinycv_legacy PRIVATE opencv_core opencv_imgcodecs)
-target_include_directories(tinycv_legacy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(tinycv_legacy PRIVATE ${PRIVATE_COMPILE_OPTIONS} -fvisibility=hidden)
-target_link_options(tinycv_legacy PRIVATE "-Wl,-Bsymbolic")
-
 # implementation switch: one linked module, chosen at build time (a per-job switch cannot
 # change an already linked .so)
 set(OS_AUTOINST_IMPL_TINYCV "legacy" CACHE STRING "tinycv implementation: legacy (C++/OpenCV) or rust")
@@ -132,8 +122,6 @@ else ()
         BYPRODUCTS "${rust_core_lib}"
     )
     add_dependencies(tinycv rust-image-core)
-    # build.rs of the Rust core links this shim, so it has to exist first
-    add_dependencies(rust-image-core tinycv_legacy)
     target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
     set_target_properties(tinycv PROPERTIES BUILD_RPATH "${rust_target_dir}/release;${CMAKE_CURRENT_BINARY_DIR}")
 endif ()

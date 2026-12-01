@@ -15,8 +15,9 @@ pub mod ast2100;
 pub mod codec;
 #[cfg(test)]
 pub mod corpus;
+#[cfg(test)]
+pub mod golden;
 pub mod image;
-pub mod legacy;
 pub mod scale;
 pub mod search;
 pub mod vnc;
@@ -749,10 +750,17 @@ mod tests {
     #[should_panic(expected = "differential mismatch in image_write on mismatch")]
     fn compare_image_panics_on_different_pixels() {
         unsafe {
-            let legacy = legacy::legacy_image_new(1, 1);
-            let rust = image_new(1, 1);
-            (*rust).set(0, 0, [1, 2, 3]);
-            corpus::compare_image("image_write", "mismatch", legacy, rust);
+            let left = image_new(1, 1);
+            let right = image_new(1, 1);
+            (*right).set(0, 0, [1, 2, 3]);
+            corpus::expect_equal(
+                "image_write",
+                "mismatch",
+                corpus::rust_image(left),
+                corpus::rust_image(right),
+            );
+            image_destroy(left);
+            image_destroy(right);
         }
     }
 

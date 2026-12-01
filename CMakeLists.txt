@@ -175,9 +175,6 @@ add_custom_target(
     BYPRODUCTS "${RUST_RELEASE_DIR}/videoencoder" "${RUST_RELEASE_DIR}/snd2png"
 )
 install(PROGRAMS "${RUST_RELEASE_DIR}/videoencoder" "${RUST_RELEASE_DIR}/snd2png" DESTINATION "${OS_AUTOINST_DATA_DIR}")
-# the Rust image core's build script links this compatibility shim, so `make` and the
-# differential corpus need it even while the tinycv implementation is still `legacy`
-add_dependencies(rust-tools tinycv_legacy)
 
 # debugviewer is a Python module shipped with a generated launcher
 set(DEBUGVIEWER_LAUNCHER "${CMAKE_BINARY_DIR}/debugviewer-launcher")
