@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
 import pathlib
 import signal
@@ -19,6 +20,7 @@ from os_autoinst.backend.errors import (
     ERR_CLOSE,
     ERR_NO_COMMAND,
     ERR_ONLY_ONE,
+    ERR_UNKNOWN_BACKEND,
     ERR_UNKNOWN_COMMAND,
     BackendError,
     UnknownCommandError,
@@ -39,11 +41,22 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         *_args: object,
         **_kwargs: object,
     ) -> Self:
-        """Create a backend instance, delegating to QemuBackend when BACKEND=qemu."""
-        if cls is Backend and (variables or {}).get("BACKEND") == "qemu":
-            from os_autoinst.backend.qemu import QemuBackend  # ruff: ignore[import-outside-top-level]
-
-            return super().__new__(QemuBackend)
+        """Create a backend instance, delegating to the module selected by BACKEND."""
+        name = (variables or {}).get("BACKEND")
+        if cls is Backend and name:
+            module_name = f"os_autoinst.backend.{str(name).replace('-', '_')}"
+            try:
+                module = importlib.import_module(module_name)
+            except ModuleNotFoundError as err:
+                if err.name != module_name:
+                    raise
+                raise BackendError(ERR_UNKNOWN_BACKEND.format(name=name)) from err
+            class_name = "".join(part.capitalize() for part in module_name.rsplit(".", 1)[-1].split("_")) + "Backend"
+            try:
+                backend_class = getattr(module, class_name)
+            except AttributeError as err:
+                raise BackendError(ERR_UNKNOWN_BACKEND.format(name=name)) from err
+            return super().__new__(backend_class)
         return super().__new__(cls)
 
     def __init__(

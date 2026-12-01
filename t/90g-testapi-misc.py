@@ -13,6 +13,8 @@ from os_autoinst import autotest, testapi, vars
 def _reset_misc_state(monkeypatch: pytest.MonkeyPatch) -> None:
     vars.clear_vars()
     monkeypatch.setattr(autotest, "query_isotovideo", lambda *args, **kwargs: {})
+    yield
+    vars.clear_vars()
 
 
 def test_consoles(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,6 +75,7 @@ def test_distribution_delegations(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_test_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vars.set_var("RESULT_DIR", str(tmp_path / "testresults"))
     assert Path(testapi.save_tmp_file("sample.txt", "content")).is_file()
 
     vars.set_var("CASEDIR", str(tmp_path))

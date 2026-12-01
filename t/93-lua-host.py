@@ -6,7 +6,14 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import lua_host, testapi
+from os_autoinst import lua_host, testapi, vars
+
+
+@pytest.fixture(autouse=True)
+def _isolate_vars():
+    vars.clear_vars()
+    yield
+    vars.clear_vars()
 
 
 def test_lua_path_with_and_without_casedir(tmp_path: Path) -> None:

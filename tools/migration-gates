@@ -33,6 +33,7 @@ packages=(
     s0 s0b s1 s2a s2b s2c s3 s4f s4-qemu
     s4-svirt s4-generalhw s4-ipmi s4-s390x s4-spvm s4-pvm-hmc s4-vagrant s4-null s4-virt
     s4-vmware s4-s3270 s4-ssh s4-video-stream
+    s4-vnc s4-virtio-terminal
     s5 s6 s7
 )
 
@@ -263,7 +264,8 @@ package_gates() {
                 t/80-backend-framework.py t/80a-backend-screenshot.py t/80b-backend-capture.py \
                 t/80c-backend-console-serial.py t/81-console-registry.py t/82-qemu-builder.py \
                 t/82a-qemu-model.py t/82b-qemu-drive.py t/82c-qemu-proc-config.py \
-                t/82d-qemu-proc-images.py t/82e-qemu-qmp.py t/83-qemu-proc.py t/83a-qemu-backend.py
+                t/82d-qemu-proc-images.py t/82e-qemu-qmp.py t/83-qemu-proc.py t/83a-qemu-backend.py \
+                t/85a-console-proxy.py
             ;;
         s4-qemu)
             package_gates s4f || return 1
@@ -292,8 +294,9 @@ package_gates() {
         s4-ipmi)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/29-backend-ipmi.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/ipmi.py" t/90-ipmi.py
+            perl_tests "t/29-backend-ipmi.t t/27-consoles-sshXtermIPMI.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/ipmi.py,python/os_autoinst/console/ipmi_sol.py" \
+                t/97-ipmi.py t/97a-ipmi-console.py
             ;;
         s4-s390x)
             style_gates || return 1
@@ -316,7 +319,7 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/33-vagrant.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/vagrant.py" t/94-vagrant.py
+            python_coverage_for "python/os_autoinst/backend/vagrant.py" t/101-vagrant.py
             ;;
         s4-null)
             style_gates || return 1
@@ -332,8 +335,21 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/26-video_stream.t" || return 1
-            python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py" \
-                t/88-video-stream-console.py
+            python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py,python/os_autoinst/console/video_commands.py,python/os_autoinst/console/video_frames.py,python/os_autoinst/console/video_input.py" \
+                t/103-video-stream-console.py t/103a-video-stream-frames.py t/103b-video-stream-input.py
+            ;;
+        s4-vnc)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/27-consoles-vnc.t t/27-consoles-vnc_base.t t/27-consoles-local_xvnc.t t/45-vnctest.t" || return 1
+            python_coverage_for "python/os_autoinst/console/local_xvnc.py,python/os_autoinst/console/vnc.py,python/os_autoinst/console/vnc_base.py,python/os_autoinst/console/vnc_constants.py,python/os_autoinst/console/vnc_des.py,python/os_autoinst/console/vnc_errors.py,python/os_autoinst/console/vnc_framebuffer.py,python/os_autoinst/console/vnc_input.py,python/os_autoinst/console/vnc_native.py,python/os_autoinst/console/vnc_socket.py" \
+                t/104-vnc-base.py t/105-local-xvnc.py t/106-vnc.py t/106a-vnc-framebuffer.py t/106b-vnc-input.py
+            ;;
+        s4-virtio-terminal)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/10-virtio_terminal.t" || return 1
+            python_coverage_for "python/os_autoinst/console/virtio_terminal.py" t/107-virtio-terminal.py
             ;;
         s5)
             style_gates || return 1
