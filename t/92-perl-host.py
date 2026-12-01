@@ -62,6 +62,21 @@ def test_include_paths_contains_the_checkout_root(tmp_path: Path) -> None:
     assert str(Path(perl_host.__file__).resolve().parents[2]) in paths
 
 
+def test_run_module_requires_the_lazy_test_module(tmp_path: Path) -> None:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "lazy.pm").write_text(
+        "package lazy;\nsub new { bless {}, shift }\nsub run { return {result => 'ok'} }\n1;\n",
+        encoding="utf-8",
+    )
+    host = perl_host.PerlHost(casedir=tmp_path)
+    host.start()
+    try:
+        assert host.run_module("lazy", None, "tests/lazy.pm")["status"] == "ok"
+    finally:
+        host.close()
+
+
 def test_forwarder_render_and_write(tmp_path: Path) -> None:
     for module in perl_forwarders.FORWARDER_MODULES:
         source = perl_forwarders.render(module)

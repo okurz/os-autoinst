@@ -128,6 +128,7 @@ RUNNER = textwrap.dedent(
         my $ret;
         $run_args = $req->{run_args} if exists $req->{run_args};
         my $ok = eval {
+            require $req->{script} if $req->{cmd} ne 'load_main' && $req->{script};
             if ($req->{cmd} eq 'load_main') {
                 require $req->{path};
                 $ret = 1;
@@ -358,23 +359,23 @@ class PerlHost:
         """Load main.pm in the Perl child, running its loadtest calls over RPC."""
         return self.request({"cmd": "load_main", "path": str(main_path)})
 
-    def run_module(self, class_name: str, run_args: object = None) -> dict[str, object]:
+    def run_module(self, class_name: str, run_args: object = None, script: str | None = None) -> dict[str, object]:
         """Instantiate and run one test module class in the Perl child."""
-        return self.request({"cmd": "run_module", "class": class_name, "run_args": run_args})
+        return self.request({"cmd": "run_module", "class": class_name, "run_args": run_args, "script": script})
 
-    def post_fail_hook(self, class_name: str) -> dict[str, object]:
+    def post_fail_hook(self, class_name: str, script: str | None = None) -> dict[str, object]:
         """Run post_fail_hook of one test module class in the Perl child."""
-        return self.request({"cmd": "post_fail_hook", "class": class_name})
+        return self.request({"cmd": "post_fail_hook", "class": class_name, "script": script})
 
-    def test_flags(self, class_name: str) -> dict[str, object]:
+    def test_flags(self, class_name: str, script: str | None = None) -> dict[str, object]:
         """Return the test flags of one Perl test module."""
-        response = self.request({"cmd": "test_flags", "class": class_name})
+        response = self.request({"cmd": "test_flags", "class": class_name, "script": script})
         flags = response.get("ret")
         return flags if isinstance(flags, dict) else {}
 
-    def is_applicable(self, class_name: str) -> bool:
+    def is_applicable(self, class_name: str, script: str | None = None) -> bool:
         """Ask one Perl test module whether it applies to this job."""
-        return bool(self.request({"cmd": "is_applicable", "class": class_name}).get("ret"))
+        return bool(self.request({"cmd": "is_applicable", "class": class_name, "script": script}).get("ret"))
 
     def close(self) -> None:
         """Close the socket, stop the child and remove the generated forwarders."""
