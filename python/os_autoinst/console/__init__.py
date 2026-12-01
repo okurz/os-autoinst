@@ -4,5 +4,6 @@
 
 from os_autoinst.console.base import Console
 from os_autoinst.console.registry import ConsoleRegistry, register_console
+from os_autoinst.console.serial_screen import SerialScreen
 
-__all__ = ["Console", "ConsoleRegistry", "register_console"]
+__all__ = ["Console", "ConsoleRegistry", "SerialScreen", "register_console"]

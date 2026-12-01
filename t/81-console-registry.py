@@ -218,6 +218,14 @@ def test_registry_add_console_and_persistence():
     assert registry.console("extra") is not console
 
 
+def test_registry_with_legacy_consoles():
+    registry = make_registry({})
+    registry.disable()
+    registry.reenable()
+    registry.save_snapshots("snap")
+    registry.load_snapshots("snap")
+
+
 def test_register_console():
     register_console("consoles::registered", WorkingConsole)
     registry = ConsoleRegistry(
