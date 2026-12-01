@@ -22,3 +22,7 @@ cover_db
 .coverage
 .coverage.*
 coverage.xml
+
+# generated test artifacts
+testresults/
+vars.json
