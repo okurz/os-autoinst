@@ -17,7 +17,7 @@ class SerialBackend:
         with Path(self.serialfile).open("w", encoding="utf-8"):
             pass
 
-    def clear_serial_buffer(self) -> int:
+    def clear_serial_buffer(self, _args: object = None) -> int:
         """Set the serial offset to the current file size."""
         try:
             self.serial_offset = Path(self.serialfile).stat().st_size
