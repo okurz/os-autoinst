@@ -481,7 +481,7 @@ sub start_python_process () {
             my $pythonpath = "$bmwqemu::topdir/python";
             $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
             exec 'python3', '-c', 'import sys; from os_autoinst.autotest import _child_main; sys.exit(_child_main())';
-            die "unable to exec Python autotest: $!";
+            die "unable to exec Python autotest: $!";    # uncoverable statement
         },
         sleeptime_during_kill => 0.1,
         total_sleeptime_during_kill => 5,
