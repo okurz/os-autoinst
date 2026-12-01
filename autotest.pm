@@ -455,7 +455,45 @@ sub handle_sigterm ($sig) {    # uncoverable statement
     _exit(1);    # uncoverable statement
 }
 
+sub _autotest_implementation () {
+    return $ENV{OS_AUTOINST_IMPL_AUTOTEST} // $bmwqemu::vars{OS_AUTOINST_IMPL_AUTOTEST} // 'legacy';
+}
+
+sub start_python_process () {
+    my $child;
+    socketpair $child, $isotovideo, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+      or die "socketpair: $!";
+
+    $child->autoflush(1);
+    $isotovideo->autoflush(1);
+
+    $process = process(sub {
+            close $child;
+            $SIG{TERM} = 'DEFAULT';
+            $SIG{INT} = 'DEFAULT';
+            $SIG{HUP} = 'DEFAULT';
+            $SIG{CHLD} = 'DEFAULT';
+            $0 = "$0: autotest";
+            $ENV{OS_AUTOINST_AUTOTEST_FD} = fileno $isotovideo;
+            my $pythonpath = "$bmwqemu::topdir/python";
+            $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
+            exec $^X, '-m', 'os_autoinst.autotest';
+            die "unable to exec Python autotest: $!";
+        },
+        sleeptime_during_kill => 0.1,
+        total_sleeptime_during_kill => 5,
+        blocking_stop => 1,
+        separate_err => 0,
+        set_pipes => 0,
+        internal_pipes => 0)->start;
+    $process->on(collected => sub { bmwqemu::diag '[' . __PACKAGE__ . '] python process exited: ' . shift->exit_status; });
+
+    close $isotovideo;
+    return ($process, $child);
+}
+
 sub start_process () {
+    return start_python_process() if _autotest_implementation() eq 'python';
     my $child;
     socketpair $child, $isotovideo, AF_UNIX, SOCK_STREAM, PF_UNSPEC
       or die "socketpair: $!";
