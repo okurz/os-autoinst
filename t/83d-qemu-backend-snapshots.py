@@ -1,15 +1,16 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison]
 from types import SimpleNamespace
 
 import pytest
 from os_autoinst.backend import qemu as qemu_module
-from os_autoinst.backend import qemu_snapshot
+from os_autoinst.backend import qemu_migration, qemu_snapshot
 from os_autoinst.backend.qemu import QemuBackend
 from os_autoinst.console.base import Console
 from os_autoinst.console.registry import ConsoleRegistry
+from qemu_backend_helpers import no_sleep
 
 
 class DummyConsole(Console):
@@ -50,7 +51,7 @@ def test_save_storage_success_and_timeout(tmp_path, monkeypatch):
     backend = QemuBackend({"NAME": "testjob", "SAVE_STORAGE_TIMEOUT": 5})
     commands = []
     monkeypatch.setattr(qemu_module.osutils, "runcmd", lambda *args: commands.append(args) or 0)
-    monkeypatch.setattr(qemu_snapshot.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_snapshot, "_sleep", no_sleep)
 
     job_replies = [[{"id": "job1"}], []]
     qmp = FakeQmpRouter({
@@ -95,7 +96,7 @@ def test_save_storage_success_and_timeout(tmp_path, monkeypatch):
 def test_save_snapshot_and_fallback(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     backend = QemuBackend()
-    monkeypatch.setattr(qemu_snapshot.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_migration, "_sleep", no_sleep)
 
     snapshot_sync_calls = []
 
@@ -150,7 +151,7 @@ def test_save_snapshot_and_fallback(tmp_path, monkeypatch):
 
 def test_load_snapshot_variants(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(qemu_snapshot.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_migration, "_sleep", no_sleep)
 
     # 1. Multifd (QEMU 9.1+)
     backend_multi = QemuBackend()

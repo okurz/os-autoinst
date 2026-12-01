@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock, builtin-lambda-argument-shadowing, unnecessary-lambda]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, builtin-lambda-argument-shadowing, unnecessary-lambda]
 import socket
 
 import pytest
@@ -89,7 +89,6 @@ def test_start_qemu_vde_and_ofw_and_s390x(tmp_path, monkeypatch):
         "BOOTFROM": "d",
     })
     monkeypatch.setattr(backend_vde, "_init_qemu_binaries", lambda: ("/usr/bin/qemu-system-s390x", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend_vde, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend_vde, "_start_child_process", lambda cmd: 123)
     monkeypatch.setattr(backend_vde.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(backend_vde.proc, "exec_qemu", lambda cmd: 55)
@@ -103,14 +102,12 @@ def test_start_qemu_nbf_errors(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     b1 = QemuBackend({"NBF": "target", "QEMU_ONLY_EXEC": 1})
     monkeypatch.setattr(b1, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(b1, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(b1.proc, "init_blockdev_images", lambda: None)
     with pytest.raises(RuntimeError, match="Need variable WORKER_HOSTNAME"):
         b1.start_qemu()
 
     b2 = QemuBackend({"NBF": "target", "WORKER_HOSTNAME": "badhost", "QEMU_ONLY_EXEC": 1})
     monkeypatch.setattr(b2, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(b2, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(b2.proc, "init_blockdev_images", lambda: None)
 
     def failing_gethostbyname(_name):
@@ -125,7 +122,6 @@ def test_start_qemu_registers_and_selects_sut_without_vnc(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     backend = QemuBackend({"ARCH": "x86_64"})
     monkeypatch.setattr(backend, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(backend.proc, "exec_qemu", lambda cmd: 100)
     monkeypatch.setattr(backend.proc, "connect_qmp", lambda: FakeQmp())
@@ -142,7 +138,6 @@ def test_start_qemu_registers_and_selects_sut_without_vnc(tmp_path, monkeypatch)
 
     failing = QemuBackend({"ARCH": "x86_64"})
     monkeypatch.setattr(failing, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(failing, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(failing.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(failing.proc, "exec_qemu", lambda cmd: 100)
     monkeypatch.setattr(failing.proc, "connect_qmp", lambda: FakeQmp())
@@ -174,7 +169,6 @@ def test_start_qemu_vnc_legacy_console_and_vde_vlan_zero(tmp_path, monkeypatch):
         "QEMU_APPEND": " -vga none - ",
     })
     monkeypatch.setattr(backend, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(backend.proc, "exec_qemu", lambda cmd: 101)
     fake_qmp = FakeQmp()
@@ -197,7 +191,6 @@ def test_start_qemu_tap_and_snapshots_branches(tmp_path, monkeypatch):
         "QEMU_VIDEO_DEVICE": "virtio-vga-gl",
     })
     monkeypatch.setattr(backend_tap, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend_tap, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend_tap.proc, "init_blockdev_images", lambda: None)
     captured = []
     monkeypatch.setattr(backend_tap.proc, "exec_qemu", lambda cmd: captured.extend(cmd) or 88)
@@ -225,7 +218,6 @@ def test_start_qemu_tap_and_snapshots_branches(tmp_path, monkeypatch):
         "BOOTFROM": "c",
     })
     monkeypatch.setattr(backend_tap_nodebug, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend_tap_nodebug, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend_tap_nodebug.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(backend_tap_nodebug.proc, "exec_qemu", lambda cmd: 87)
     monkeypatch.setattr(backend_tap_nodebug.proc, "connect_qmp", lambda: FakeQmp())
@@ -239,7 +231,6 @@ def test_start_qemu_tap_and_snapshots_branches(tmp_path, monkeypatch):
         "QEMU_DISABLE_SNAPSHOTS": 1,
     })
     monkeypatch.setattr(backend_vde_no_slirp, "_init_qemu_binaries", lambda: ("/usr/bin/qemu", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend_vde_no_slirp, "determine_qemu_version", lambda bin: "")
     monkeypatch.setattr(backend_vde_no_slirp.proc, "init_blockdev_images", lambda: None)
     monkeypatch.setattr(backend_vde_no_slirp.proc, "exec_qemu", lambda cmd: 89)
     monkeypatch.setattr(qemu_module.osutils, "runcmd", lambda *args: 0)

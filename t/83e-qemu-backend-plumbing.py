@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison]
 import os
 import socket
 from types import SimpleNamespace
@@ -146,6 +146,9 @@ def test_close_pipes_branching():
 
 
 def test_assert_port_availability_method(monkeypatch):
-    monkeypatch.setattr(socket.socket, "connect", lambda self, addr: None)
+    def connect_to_port(self, address):
+        assert address == ("127.0.0.1", 1111)
+
+    monkeypatch.setattr(socket.socket, "connect", connect_to_port)
     with pytest.raises(RuntimeError, match="is already in use"):
         QemuBackend._assert_port_availability(1111, "service")

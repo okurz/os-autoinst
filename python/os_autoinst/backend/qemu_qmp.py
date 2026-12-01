@@ -12,6 +12,8 @@ from pathlib import Path
 from os_autoinst import log, osutils
 from os_autoinst.backend.qemu_params import version_key
 
+_sleep = time.sleep
+
 
 class QmpControlMixin:
     """Send QMP commands and implement the migration-based operations."""
@@ -164,7 +166,7 @@ class QmpControlMixin:
         prev_actual = int(return_dict.get("actual") or 0)
         timeout = int(self.variables.get("QEMU_BALLOON_TIMEOUT") or 5)
         for _ in range(timeout):
-            time.sleep(1)
+            _sleep(1)
             rsp = self.handle_qmp_command({"execute": "query-balloon"}, fatal=True) or {}
             ret = rsp.get("return") if isinstance(rsp.get("return"), dict) else {}
             if prev_actual <= int(ret.get("actual") or 0):

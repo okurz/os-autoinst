@@ -50,3 +50,7 @@ class FakeQmp:
     def negotiate_capabilities(self):
         self.calls.append(("qmp_capabilities", None, False))
         return {"return": {}}
+
+
+def no_sleep(seconds: float) -> None:
+    assert seconds > 0

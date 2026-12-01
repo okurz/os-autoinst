@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock, builtin-lambda-argument-shadowing, unnecessary-lambda]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, builtin-lambda-argument-shadowing, unnecessary-lambda]
 import json
 import os
 import shutil
@@ -301,7 +301,6 @@ def test_start_qemu_comprehensive_builder_wiring(tmp_path, monkeypatch):
     fake_qmp = FakeQmp()
 
     monkeypatch.setattr(backend, "_init_qemu_binaries", lambda: ("/usr/bin/qemu-system-aarch64", "/usr/bin/qemu-img"))
-    monkeypatch.setattr(backend, "determine_qemu_version", lambda bin: "8.2.0")
     backend.qemu_version = "8.2.0"
     monkeypatch.setattr(backend.proc, "init_blockdev_images", lambda: None)
     captured_cmd = []

@@ -12,6 +12,9 @@ from pathlib import Path
 from os_autoinst import log
 from os_autoinst.backend.qemu_params import version_key
 
+_sleep = time.sleep
+_now = time.time
+
 
 class MigrationMixin:
     """Configure, run and wait for QEMU migrations."""
@@ -40,18 +43,18 @@ class MigrationMixin:
             if elapsed > timeout:
                 msg = f"{fail_msg}; QEMU status is {current_status}"
                 raise RuntimeError(msg)
-            time.sleep(1)
+            _sleep(1)
             rsp = self.handle_qmp_command({"execute": "query-status"}, fatal=True) or {}
             ret = rsp.get("return") if isinstance(rsp.get("return"), dict) else {}
             current_status = str(ret.get("status") or "")
 
     def _wait_for_migrate(self) -> None:
         """Wait for QEMU migration to complete."""
-        start_time = time.time()
+        start_time = _now()
         max_time = float(self.variables.get("QEMU_MAX_MIGRATION_TIME") or 240)
         while True:
-            time.sleep(0.5)
-            execution_time = time.time() - start_time
+            _sleep(0.5)
+            execution_time = _now() - start_time
             rsp = self.handle_qmp_command({"execute": "query-migrate"}, fatal=True) or {}
             ret = rsp.get("return") if isinstance(rsp.get("return"), dict) else {}
             status = ret.get("status")
@@ -68,7 +71,7 @@ class MigrationMixin:
             if status == "completed":
                 break
 
-        remaining_time = max_time - (time.time() - start_time)
+        remaining_time = max_time - (_now() - start_time)
         self._wait_while_status_is(
             "paused|finish-migrate", max(0.0, remaining_time), "Timed out waiting for migration to finalize"
         )

@@ -1,12 +1,13 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison, shared-clock-mock]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, float-equality-comparison]
 
 import pytest
 from os_autoinst.backend import qemu as qemu_module
-from os_autoinst.backend import qemu_qmp
+from os_autoinst.backend import qemu_migration, qemu_qmp
 from os_autoinst.backend.qemu import QemuBackend
+from qemu_backend_helpers import no_sleep
 
 
 class FakeQmpRouter:
@@ -163,7 +164,7 @@ def test_balloon(monkeypatch):
         "query-balloon": lambda _args: balloon_states.pop(0) if balloon_states else {"return": {"actual": 2000}},
     })
     backend.qmpsocket = qmp
-    monkeypatch.setattr(qemu_qmp.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_qmp, "_sleep", no_sleep)
 
     backend.inflate_balloon()
     assert any(call[0] == "balloon" and call[1] == {"value": 512 * 1048576} for call in qmp.calls)
@@ -203,7 +204,7 @@ def test_migration_capabilities_and_wait(monkeypatch):
         {"return": {"status": "running"}},
     ]
     qmp.responses["query-status"] = lambda args: statuses.pop(0) if statuses else {"return": {"status": "running"}}
-    monkeypatch.setattr(qemu_qmp.time, "sleep", lambda sec: None)
+    monkeypatch.setattr(qemu_migration, "_sleep", no_sleep)
     backend._wait_while_status_is("paused|finish-migrate", 5, "timed out")
 
     qmp.responses["query-status"] = {"return": {"status": "paused"}}
@@ -213,7 +214,7 @@ def test_migration_capabilities_and_wait(monkeypatch):
 
 def test_wait_for_migrate_paths(monkeypatch, diagnostics):
     backend = QemuBackend({"QEMU_MAX_MIGRATION_TIME": 100})
-    monkeypatch.setattr(qemu_qmp.time, "sleep", lambda sec: None)
+    monkeypatch.setattr(qemu_migration, "_sleep", no_sleep)
 
     # 1. Success path
     migrate_replies = [
@@ -237,7 +238,7 @@ def test_wait_for_migrate_paths(monkeypatch, diagnostics):
 
     # 3. Timeout migration
     times = [0, 50]
-    monkeypatch.setattr(qemu_qmp.time, "time", lambda: times.pop(0) if times else 100)
+    monkeypatch.setattr(qemu_migration, "_now", lambda: times.pop(0) if times else 100)
     backend.variables["QEMU_MAX_MIGRATION_TIME"] = 10
     qmp_timeout = FakeQmpRouter({"query-migrate": {"return": {"status": "active", "ram": {}}}})
     backend.qmpsocket = qmp_timeout
@@ -266,7 +267,7 @@ def test_migrate_to_file_variants(tmp_path, monkeypatch):
         "query-status": {"return": {"status": "running"}},
     })
     backend.qmpsocket = qmp
-    monkeypatch.setattr(qemu_qmp.time, "sleep", lambda sec: None)
+    monkeypatch.setattr(qemu_migration, "_sleep", no_sleep)
 
     # 1. multifd (QEMU >= 9.1)
     backend._migrate_to_file(filename=tmp_path / "dump1.bin", multifd_channels=4, max_bandwidth=1000)
@@ -295,7 +296,7 @@ def test_save_memory_dump(tmp_path, monkeypatch, warnings):
         "query-migrate": {"return": {"status": "completed", "ram": {}}},
     })
     backend.qmpsocket = qmp
-    monkeypatch.setattr(qemu_qmp.time, "sleep", lambda _sec: None)
+    monkeypatch.setattr(qemu_migration, "_sleep", no_sleep)
 
     runs = []
     monkeypatch.setattr(qemu_module.osutils, "runcmd", lambda *args: runs.append(args) or 0)

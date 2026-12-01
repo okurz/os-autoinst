@@ -13,6 +13,8 @@ from os_autoinst import log, osutils
 from os_autoinst.backend.errors import LegacyConsoleError
 from os_autoinst.backend.qemu_params import VM_SNAPSHOTS_DIR, create_virtio_console_fifos, version_key
 
+_sleep = time.sleep
+
 
 class SnapshotMixin:
     """Save and restore VM state and drive images."""
@@ -68,7 +70,7 @@ class SnapshotMixin:
                 jobs = jobs_rsp.get("return")
                 if not jobs:
                     break
-                time.sleep(1)
+                _sleep(1)
                 timeout -= 1
             if timeout == 0:
                 msg = f"Saving volume {node} exceeded the timeout"
