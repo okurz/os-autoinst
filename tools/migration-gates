@@ -302,7 +302,7 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/29-backend-s390x.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/s390x.py" t/91-s390x.py
+            python_coverage_for "python/os_autoinst/backend/s390x.py" t/98-s390x.py
             ;;
         s4-spvm)
             style_gates || return 1
