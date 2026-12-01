@@ -387,7 +387,7 @@ def test_login_guest_sends_credentials_and_never_logs_the_password(
     assert "secret" not in capsys.readouterr().err
 
 
-def test_login_guest_keeps_a_guest_name_without_a_domain(monkeypatch: pytest.MonkeyPatch):
+def test_login_guest_sends_an_empty_user_without_a_domain(monkeypatch: pytest.MonkeyPatch):
     console = make_console()
     recorder = ConsoleRecorder()
     monkeypatch.setattr(console, "send_3270", recorder)
@@ -395,7 +395,7 @@ def test_login_guest_keeps_a_guest_name_without_a_domain(monkeypatch: pytest.Mon
 
     console._login_guest("guest", "secret")
 
-    assert recorder.commands[0] == "String(guest)"
+    assert recorder.commands[0] == "String()"
 
 
 def test_expect_3270_returns_the_output_area(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):

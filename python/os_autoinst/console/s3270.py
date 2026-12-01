@@ -359,7 +359,7 @@ class S3270(LocalXvnc):
 
     def _login_guest(self, guest: str, password: str) -> list[str]:
         match = re.match(r"(.*?)\..*$", guest)
-        username = match.group(1) if match else guest
+        username = match.group(1) if match else ""
         self.send_3270(f"String({username})")
         self.send_3270(f"String({password})")
         self.send_3270("ENTER")
