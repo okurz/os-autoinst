@@ -9,6 +9,7 @@ import os
 import pathlib
 import signal
 import time
+from typing import Self
 
 from os_autoinst import ipc, log, state
 from os_autoinst.backend.abstract import AbstractBackend
@@ -31,6 +32,19 @@ _CURRENT = None
 
 class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend, ConsoleBackend):
     """The backend process: command dispatch, capture loop and console access."""
+
+    def __new__(
+        cls,
+        variables: dict[str, object] | None = None,
+        *_args: object,
+        **_kwargs: object,
+    ) -> Self:
+        """Create a backend instance, delegating to QemuBackend when BACKEND=qemu."""
+        if cls is Backend and (variables or {}).get("BACKEND") == "qemu":
+            from os_autoinst.backend.qemu import QemuBackend  # ruff: ignore[import-outside-top-level]
+
+            return super().__new__(QemuBackend)
+        return super().__new__(cls)
 
     def __init__(
         self,
