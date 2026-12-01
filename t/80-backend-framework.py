@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import socket
+import types
 
 import pytest
 from backend_helpers import FakeConsole, make_backend
@@ -18,6 +19,8 @@ from os_autoinst.backend.errors import (
     BackendNotImplementedError,
     UnknownCommandError,
 )
+from os_autoinst.backend.pvm_hmc import PvmHmcBackend
+from os_autoinst.backend.spvm import SpvmBackend
 from os_autoinst.console.registry import register_console
 
 
@@ -47,6 +50,36 @@ def test_backend_variables_reach_the_default_console_registry(monkeypatch):
     backend = Backend({"VIRSH_VMM_FAMILY": "hyperv"})
     backend.console_registry.add_console("virt", {}, "consoles::variables")
     assert backend.console_registry.console("virt").console_hotkey == "alt-f"
+
+
+def test_backend_dispatches_spvm_by_backend_variable():
+    backend = Backend({"BACKEND": "spvm", "WORKER_HOSTNAME": "worker.example"})
+    assert isinstance(backend, SpvmBackend)
+
+
+def test_backend_dispatches_pvm_hmc_by_backend_variable():
+    backend = Backend({"BACKEND": "pvm_hmc", "HMC_MACHINE_NAME": "machine"})
+    assert isinstance(backend, PvmHmcBackend)
+
+
+def test_backend_rejects_an_unknown_backend_name():
+    with pytest.raises(BackendError, match=r"Can't locate backend/missing\.pm in @INC"):
+        Backend({"BACKEND": "missing"})
+
+
+def test_backend_propagates_a_missing_backend_dependency(monkeypatch):
+    def missing_import(_name):
+        raise ModuleNotFoundError("No module named 'paramiko'", name="paramiko")
+
+    monkeypatch.setattr(backend_base.importlib, "import_module", missing_import)
+    with pytest.raises(ModuleNotFoundError, match="paramiko"):
+        Backend({"BACKEND": "spvm"})
+
+
+def test_backend_rejects_a_module_without_the_backend_class(monkeypatch):
+    monkeypatch.setattr(backend_base.importlib, "import_module", lambda _name: types.SimpleNamespace())
+    with pytest.raises(BackendError, match=r"Can't locate backend/spvm\.pm in @INC"):
+        Backend({"BACKEND": "spvm"})
 
 
 def test_run_dispatches_over_socketpair(monkeypatch):
