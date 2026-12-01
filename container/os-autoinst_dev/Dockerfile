@@ -48,6 +48,7 @@ RUN zypper in -y -C \
        procps \
        python3-Pillow-tk \
        python3-gitlint \
+       python3-paramiko \
        python3-pytest \
        python3-pytest-cov \
        python3-pytest-mock \

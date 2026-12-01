@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # ruff: file-ignore[unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
+import os
 import shutil
 import socket
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
@@ -37,6 +38,21 @@ def test_qmp_client(tmp_path):
     client = QmpClient(path, attempts=50, interval=0.01).connect()
     with pytest.raises(QmpError, match="failed"):
         client.qmp_cmd("bad", fatal=True)
+    client.close()
+    server.join()
+
+
+def test_qmp_client_send_fd(tmp_path):
+    path = str(tmp_path / "sendfd")
+    server = FakeQmpServer(path, [[{"return": {}}]]).start()
+    client = QmpClient(path, attempts=50, interval=0.01).connect()
+    dummy_file = tmp_path / "test.txt"
+    dummy_file.write_text("hello")
+    fd = os.open(str(dummy_file), os.O_RDONLY)
+    try:
+        assert client.qmp_cmd("getfd", {"fdname": "dumpfd"}, send_fd=fd) == {"return": {}}
+    finally:
+        os.close(fd)
     client.close()
     server.join()
 

@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from os_autoinst.backend import qemu
+from os_autoinst.backend import qemu, qemu_params
 from os_autoinst.backend import qemu as qemu_module
 from os_autoinst.qemu.builder import QemuBuilder
 
@@ -108,19 +108,17 @@ def test_console_fifo_reports_failures(tmp_path, warnings, monkeypatch):
     directory = tmp_path / "a-directory"
     directory.mkdir()
 
-    def failing_unlink(path):
-        raise OSError(13, "Permission denied")
-
     def failing_mkfifo(path, mode):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(qemu_module.os, "unlink", failing_unlink)
-    monkeypatch.setattr(qemu_module.os, "mkfifo", failing_mkfifo)
+    monkeypatch.setattr(qemu_params.os, "mkfifo", failing_mkfifo)
     qemu.console_fifo(str(directory))
     assert "Could not unlink existing pipe" in warnings[0][0]
     assert "Failed to create pipe" in warnings[1][0]
 
-    monkeypatch.setattr(qemu_module.os, "unlink", lambda _path: (_ for _ in ()).throw(OSError(5, "Input/output error")))
+    for name in qemu.virtio_console_fifo_names({"VIRTIO_CONSOLE": 1}):
+        (directory / name).mkdir()
+    monkeypatch.chdir(directory)
     qemu.delete_virtio_console_fifos({"VIRTIO_CONSOLE": 1})
     assert all("Could not unlink " in warning[0] for warning in warnings[2:])
 

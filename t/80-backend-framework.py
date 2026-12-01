@@ -159,6 +159,13 @@ def test_truncate_and_close_pipes(monkeypatch, tmp_path):
     assert backend.started is True
 
 
+def test_clear_serial_buffer_command_accepts_missing_arguments(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    backend = make_backend(monkeypatch)
+    (tmp_path / "serial0").write_text("buffered", encoding="utf-8")
+    assert backend.handle_command({"cmd": "clear_serial_buffer"}) == 8
+
+
 def test_abstract_methods_raise(monkeypatch):
     backend = Backend({})
     for name in (
