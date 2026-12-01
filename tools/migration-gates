@@ -310,8 +310,7 @@ package_gates() {
         s4-pvm-hmc)
             style_gates || return 1
             compile_gate || return 1
-            note pvm-hmc-tests "no existing test for backend/pvm_hmc.pm"
-            python_coverage_for "python/os_autoinst/backend/pvm_hmc.py" t/93-pvm-hmc.py
+            python_coverage_for "python/os_autoinst/backend/pvm_hmc.py" t/100-pvm-hmc.py
             ;;
         s4-vagrant)
             style_gates || return 1
