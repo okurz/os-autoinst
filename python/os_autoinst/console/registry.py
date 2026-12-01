@@ -13,9 +13,9 @@ from os_autoinst.console.ipmi_sol import IpmiSol
 from os_autoinst.console.local_xvnc import LocalXvnc
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
+from os_autoinst.console.virtio_terminal import VirtioTerminal
 from os_autoinst.console.vnc import VNC
 from os_autoinst.console.vnc_base import VncBase
-from os_autoinst.console.virtio_terminal import VirtioTerminal
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
