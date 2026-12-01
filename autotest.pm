@@ -483,6 +483,7 @@ sub start_python_process () {
             my $flags = fcntl $isotovideo, F_GETFD, 0;
             fcntl $isotovideo, F_SETFD, $flags & ~FD_CLOEXEC;
             $ENV{OS_AUTOINST_AUTOTEST_FD} = fileno $isotovideo;
+            $ENV{OS_AUTOINST_WORKDIR} = Cwd::getcwd;
             my $pythonpath = "$bmwqemu::topdir/python";
             $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
             _exec_python_autotest();
