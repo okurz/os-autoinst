@@ -80,7 +80,7 @@ sub start ($self) {
         kill_sleeptime => 0,
         blocking_stop => 1,
         separate_err => 0,
-        subreaper => 1,
+        subreaper => 0,    # the child is a direct child; the session auto-stop can hit a reused pid
         code => backend::python_driver_child::code($self));
 
     $backend_process->on(collected => sub { diag('backend process exited: ' . shift->exit_status) });

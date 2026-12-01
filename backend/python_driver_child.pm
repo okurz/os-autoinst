@@ -11,6 +11,6 @@ use Mojo::Base -strict, -signatures;
 
 sub code ($driver) { return sub ($process) { $driver->_exec_python($process) } }
 
-sub exec_python ($code) { exec 'python3', '-c', $code }
+sub exec_python ($code) { exec 'python3', '-c', $code; die "exec python3 failed: $!"; }
 
 1;
