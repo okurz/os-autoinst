@@ -9,6 +9,7 @@ import re
 from typing import TYPE_CHECKING
 
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
+from os_autoinst.console.ipmi_sol import IpmiSol
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
 
@@ -25,6 +26,14 @@ _SVIRT_CONSOLE_CLASSES = {
     "ssh-virtsh",
     "ssh-virtsh-serial",
 }
+_IPMI_CONSOLE_CLASSES = {
+    "consoles::ipmiSol",
+    "ipmi-sol",
+}
+_PYTHON_CONSOLE_CLASSES = {
+    "svirt": _SVIRT_CONSOLE_CLASSES,
+    "ipmi": _IPMI_CONSOLE_CLASSES,
+}
 
 _CLASSES: dict[str, type[Console]] = {
     "consoles::serial_screen": SerialScreen,
@@ -33,6 +42,8 @@ _CLASSES: dict[str, type[Console]] = {
     "consoles::sshVirtshSUT": SshVirtshSUT,
     "ssh-virtsh": SshVirtsh,
     "ssh-virtsh-serial": SshVirtshSUT,
+    "consoles::ipmiSol": IpmiSol,
+    "ipmi-sol": IpmiSol,
 }
 
 
@@ -76,9 +87,9 @@ class ConsoleRegistry:
             return override
         backend_impl = self._env.get("OS_AUTOINST_IMPL_BACKEND") or self._variables.get("OS_AUTOINST_IMPL_BACKEND")
         backend = str(self._variables.get("BACKEND", "")).lower()
-        if backend == "svirt" and backend_impl == "python":
+        if backend_impl == "python":
             class_name = self._config.get(name, {}).get("class", "")
-            if class_name in _SVIRT_CONSOLE_CLASSES:
+            if class_name in _PYTHON_CONSOLE_CLASSES.get(backend, set()):
                 return "python"
         return "legacy"
 
@@ -88,10 +99,17 @@ class ConsoleRegistry:
         for console in self._instances.values():
             console.backend = backend
 
-    def add_console(self, name: str, args: dict[str, object], class_name: str = "consoles::console") -> None:
+    def add_console(
+        self,
+        name: str,
+        args: dict[str, object],
+        class_name: str = "consoles::console",
+        *,
+        persistent: bool = False,
+    ) -> None:
         """Add or replace a console configuration entry."""
         self._instances.pop(name, None)
-        self._config[name] = {"class": class_name, "args": args}
+        self._config[name] = {"class": class_name, "args": args, "persistent": persistent}
 
     def persistent(self, name: str) -> bool:
         """Return whether a console survives reset."""
