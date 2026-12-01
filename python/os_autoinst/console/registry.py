@@ -11,8 +11,15 @@ from typing import TYPE_CHECKING
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
 from os_autoinst.console.ipmi_sol import IpmiSol
 from os_autoinst.console.local_xvnc import LocalXvnc
+from os_autoinst.console.network_console import NetworkConsole
 from os_autoinst.console.serial_screen import SerialScreen
+from os_autoinst.console.ssh_iucvconn import SshIucvconn
+from os_autoinst.console.ssh_serial import SSHSerial
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
+from os_autoinst.console.ssh_x3270 import SshX3270
+from os_autoinst.console.ssh_xterm_ipmi import SshXtermIPMI
+from os_autoinst.console.ssh_xterm_vt import SshXtermVt
+from os_autoinst.console.tty_console import TtyConsole
 from os_autoinst.console.vnc import VNC
 from os_autoinst.console.vnc_base import VncBase
 
@@ -33,9 +40,42 @@ _IPMI_CONSOLE_CLASSES = {
     "consoles::ipmiSol",
     "ipmi-sol",
 }
+_IPMI_XTERM_CONSOLE_CLASSES = {
+    "consoles::sshXtermIPMI",
+    "ipmi-xterm",
+}
+_SSH_SERIAL_CONSOLE_CLASSES = {
+    "consoles::sshSerial",
+    "ssh-serial",
+}
+_SSH_XTERM_CONSOLE_CLASSES = {
+    "consoles::sshXtermVt",
+    "ssh-xterm",
+}
+_SSH_IUCVCONN_CONSOLE_CLASSES = {
+    "consoles::sshIucvconn",
+    "ssh-iucvconn",
+}
+_SSH_X3270_CONSOLE_CLASSES = {
+    "consoles::sshX3270",
+    "ssh-x3270",
+}
+_TTY_CONSOLE_CLASSES = {
+    "consoles::ttyConsole",
+    "tty-console",
+}
+_NETWORK_CONSOLE_CLASSES = {
+    "consoles::network_console",
+    "network_console",
+}
+_UNIVERSAL_CONSOLE_CLASSES = _TTY_CONSOLE_CLASSES | _NETWORK_CONSOLE_CLASSES
 _PYTHON_CONSOLE_CLASSES = {
     "svirt": _SVIRT_CONSOLE_CLASSES,
-    "ipmi": _IPMI_CONSOLE_CLASSES,
+    "ipmi": _IPMI_CONSOLE_CLASSES | _IPMI_XTERM_CONSOLE_CLASSES,
+    "vagrant": _SSH_SERIAL_CONSOLE_CLASSES,
+    "spvm": _SSH_XTERM_CONSOLE_CLASSES,
+    "pvm_hmc": _SSH_XTERM_CONSOLE_CLASSES,
+    "s390x": _SSH_IUCVCONN_CONSOLE_CLASSES | _SSH_X3270_CONSOLE_CLASSES,
 }
 
 _CLASSES: dict[str, type[Console]] = {
@@ -55,6 +95,20 @@ _CLASSES: dict[str, type[Console]] = {
     "VNC": VNC,
     "consoles::ipmiSol": IpmiSol,
     "ipmi-sol": IpmiSol,
+    "consoles::sshSerial": SSHSerial,
+    "ssh-serial": SSHSerial,
+    "consoles::sshXtermVt": SshXtermVt,
+    "ssh-xterm": SshXtermVt,
+    "consoles::sshXtermIPMI": SshXtermIPMI,
+    "ipmi-xterm": SshXtermIPMI,
+    "consoles::sshIucvconn": SshIucvconn,
+    "ssh-iucvconn": SshIucvconn,
+    "consoles::sshX3270": SshX3270,
+    "ssh-x3270": SshX3270,
+    "consoles::ttyConsole": TtyConsole,
+    "tty-console": TtyConsole,
+    "consoles::network_console": NetworkConsole,
+    "network_console": NetworkConsole,
 }
 
 
@@ -100,7 +154,7 @@ class ConsoleRegistry:
         backend = str(self._variables.get("BACKEND", "")).lower()
         if backend_impl == "python":
             class_name = self._config.get(name, {}).get("class", "")
-            if class_name in _PYTHON_CONSOLE_CLASSES.get(backend, set()):
+            if class_name in _PYTHON_CONSOLE_CLASSES.get(backend, set()) or class_name in _UNIVERSAL_CONSOLE_CLASSES:
                 return "python"
         return "legacy"
 
