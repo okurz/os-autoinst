@@ -17,6 +17,7 @@ use lib "$Bin/../external/os-autoinst-common/lib";
 use OpenQA::Test::TimeLimit '5';
 use Test::MockModule;
 use Test::MockObject;
+use Time::HiRes ();
 
 use consoles::video_stream;
 use tinycv;
@@ -31,7 +32,7 @@ sub _read_input_commands ($expected) {
             close $fh;
             return @lines if @lines >= $expected;
         }
-        select undef, undef, undef, 0.01;
+        Time::HiRes::usleep(10_000);
     }
     return @lines;
 }
