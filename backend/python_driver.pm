@@ -12,8 +12,10 @@ use autodie ':all';
 
 use Carp 'croak';
 use Fcntl qw(F_GETFD F_SETFD FD_CLOEXEC);
+use Cwd qw(abs_path);
 use Mojo::JSON 'to_json';
 use File::Path 'remove_tree';
+use File::Basename qw(dirname);
 use Mojo::IOLoop::ReadWriteProcess ();
 use Mojo::IOLoop::ReadWriteProcess::Session 'session';
 use myjsonrpc;
@@ -60,7 +62,7 @@ sub _exec_python ($self, $process) {
     $ENV{OS_AUTOINST_BACKEND_CMDPIPE} = fileno $cmd_in;
     $ENV{OS_AUTOINST_BACKEND_RSPPIPE} = fileno $rsp_out;
     $ENV{OS_AUTOINST_IMPL_CONSOLE_SUT} //= 'python' if $self->{backend_name} eq 'qemu';
-    my $pythonpath = "$bmwqemu::topdir/python";
+    my $pythonpath = dirname(dirname(abs_path(__FILE__))) . '/python';
     $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
     backend::python_driver_child::exec_python(_python_code());
 }
