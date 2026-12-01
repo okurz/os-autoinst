@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import textwrap
+from dataclasses import dataclass, field
 from pathlib import Path
 
 TESTAPI_EXPORTS = (
@@ -122,35 +123,86 @@ MMAPI_EXPORTS = (
     "get_current_job_id",
 )
 
-FORWARDER_MODULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "testapi": (tuple(TESTAPI_EXPORTS), ("is_serial_terminal",)),
-    "lockapi": (tuple(LOCKAPI_EXPORTS), ()),
-    "mmapi": (tuple(MMAPI_EXPORTS), ()),
-    "basetest": ((), ()),
-    "distribution": ((), ()),
-}
+LOG_EXPORTS = ("init_logger", "diag", "fctres", "fctinfo", "fctwarn", "modstate")
 
-MODULE_METHODS: dict[str, tuple[str, ...]] = {
-    "distribution": (
-        "init",
-        "add_console",
-        "get_console",
-        "is_applicable",
-        "set_expected_serial_failures",
-        "set_expected_autoinst_failures",
+OSUTILS_EXPORTS = ("qv", "quote", "run", "runcmd", "runcmd_out", "run_diag", "port_details", "wait_attempt")
+
+NEEDLE_EXPORTS = ("init", "default_needles_dir", "needles_dir", "set_needles_dir", "tags", "all")
+
+
+@dataclass(frozen=True)
+class ModuleSpec:
+    """One Perl module generated from its Python counterpart.
+
+    ``variables`` lists package variables the Python side owns, as ``(sigil, name)`` pairs.
+    Each one is exposed twice: as ``get_<name>``/``set_<name>`` accessors and as a tied
+    variable under its original name, so existing ``$module::name`` code keeps working
+    against the live Python value instead of a copy.
+    """
+
+    exports: tuple[str, ...] = ()
+    export_ok: tuple[str, ...] = ()
+    methods: tuple[str, ...] = ()
+    variables: tuple[tuple[str, str], ...] = ()
+    callbacks: frozenset[str] = frozenset()
+    object_methods: frozenset[str] = frozenset()
+    aliases: dict[str, str] = field(default_factory=dict)
+    prelude: str = ""
+    list_returns: frozenset[str] = frozenset()
+    extra: str = ""
+    refresh: str = ""
+
+
+FORWARDER_MODULES: dict[str, ModuleSpec] = {
+    "testapi": ModuleSpec(
+        exports=TESTAPI_EXPORTS,
+        export_ok=("is_serial_terminal",),
+        prelude=(
+            "\nour $realname;\nour $username;\nour $password;\nour $serialdev;\nour %cmd;\nour $distri;\n\n"
+            "use constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"
+        ),
+        refresh="""        $realname = _rpc('get_realname');
+        $username = _rpc('get_username');
+        $password = _rpc('get_password');
+        $serialdev = _rpc('get_serialdev');
+    """,
+    ),
+    "lockapi": ModuleSpec(exports=LOCKAPI_EXPORTS),
+    "mmapi": ModuleSpec(exports=MMAPI_EXPORTS),
+    "basetest": ModuleSpec(),
+    "distribution": ModuleSpec(
+        methods=(
+            "init",
+            "add_console",
+            "get_console",
+            "is_applicable",
+            "set_expected_serial_failures",
+            "set_expected_autoinst_failures",
+        ),
+        extra=(
+            "sub new ($class, @args) { my $self = bless {}, $class; $self->init if $self->can('init');"
+            " return $self; }\n"
+        ),
+    ),
+    "log": ModuleSpec(export_ok=LOG_EXPORTS, variables=(("$", "direct_output"),)),
+    "osutils": ModuleSpec(export_ok=OSUTILS_EXPORTS, list_returns=frozenset({"qv", "run", "runcmd_out"})),
+    "needle": ModuleSpec(
+        export_ok=NEEDLE_EXPORTS,
+        variables=(("%", "needles"), ("%", "tags"), ("$", "cleanuphandler")),
+        callbacks=frozenset({"cleanuphandler"}),
+        object_methods=frozenset({"has_tag", "has_property", "get_property_value", "unregister"}),
+        aliases={"tags": "tags_search", "all": "all_needles"},
+        list_returns=frozenset({"all"}),
     ),
 }
 
-MODULE_EXTRA = {
-    "distribution": (
-        "sub new ($class, @args) { my $self = bless {}, $class; $self->init if $self->can('init'); return $self; }\n"
-    ),
+OBJECT_METHODS: dict[str, frozenset[str]] = {
+    module: spec.object_methods for module, spec in FORWARDER_MODULES.items() if spec.object_methods
 }
 
-TESTAPI_VARIABLES = (
-    "\nour $realname;\nour $username;\nour $password;\nour $serialdev;\nour %cmd;\nour $distri;\n"
-    "use constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"
-)
+VARIABLES: dict[str, tuple[str, ...]] = {
+    module: tuple(name for _sigil, name in spec.variables) for module, spec in FORWARDER_MODULES.items()
+}
 
 TEMPLATE = textwrap.dedent(
     """
@@ -162,7 +214,7 @@ TEMPLATE = textwrap.dedent(
     use feature 'signatures';
     use strict;
     use warnings;
-    {variables}
+    {prelude}{declarations}
     our @EXPORT = qw({exports});
     our @EXPORT_OK = qw({export_ok});
 
@@ -177,40 +229,147 @@ TEMPLATE = textwrap.dedent(
     sub _rpc ($func, @args) {{
         my $response = main::rpc_call('{module}', $func, \\@args);
         die $response->{{error}} if ref $response eq 'HASH' && $response->{{error}};
-        return ref $response eq 'HASH' ? $response->{{ret}} : $response;
+        my $ret = ref $response eq 'HASH' ? $response->{{ret}} : $response;
+        {rpc_return}
     }}
-    {subs}
+    {subs}{object_block}{tie_class}{tie_blocks}
     1;
     """
 ).lstrip()
 
-TESTAPI_REFRESH = """        $realname = _rpc('get_realname');
-        $username = _rpc('get_username');
-        $password = _rpc('get_password');
-        $serialdev = _rpc('get_serialdev');
-    """
+OBJECT_CLASS = """
+package __MODULE__::Object;
+
+our $AUTOLOAD;
+
+sub new ($class, $handle) { bless \\$handle, $class }
+sub DESTROY ($self) { }
+sub AUTOLOAD ($self, @args) {
+    my ($method) = $AUTOLOAD =~ /::([^:]+)$/;
+    return __MODULE__::_rpc('object_method', $$self, $method, @args);
+}
+"""
+
+OBJECT_HELPERS = (
+    "sub _object ($value) {\n"
+    "    return ref $value eq 'HASH' && exists $value->{handle}"
+    " ? __MODULE__::Object->new($value->{handle}) : $value;\n"
+    "}\n"
+    "sub _objects ($value) {\n"
+    "    return [map { _object($_) } @$value] if ref $value eq 'ARRAY';\n"
+    "    return _object($value);\n"
+    "}\n"
+)
+
+TIE_CLASS = """
+package __MODULE__::Variable;
+
+sub TIESCALAR ($class, $module, $name) { bless {module => $module, name => $name, kind => 'scalar'}, $class }
+sub TIEHASH ($class, $module, $name) { bless {module => $module, name => $name, kind => 'hash'}, $class }
+
+sub _fetch ($self, @args) {
+    my $ret = __MODULE__::_rpc($self->{kind} eq 'hash' ? 'get_variable_key' : 'get_variable', $self->{name}, @args);
+    return ref $ret eq 'HASH' && exists $ret->{callback} ? main::_lookup_callback($ret->{callback}) : $ret;
+}
+
+sub FETCH ($self, @args) { _fetch($self, @args) }
+sub STORE ($self, @args) {
+    my $value = pop @args;
+    $value = {callback => main::_register_callback($value)} if ref $value eq 'CODE';
+    __MODULE__::_rpc($self->{kind} eq 'hash' ? 'set_variable_key' : 'set_variable', $self->{name}, @args, $value);
+    return $value;
+}
+sub DELETE ($self, @args) { __MODULE__::_rpc('delete_variable_key', $self->{name}, @args) }
+sub EXISTS ($self, @args) { __MODULE__::_rpc('variable_exists_key', $self->{name}, @args) }
+sub CLEAR ($self) { __MODULE__::_rpc('variable_clear', $self->{name}) }
+sub SCALAR ($self) { __MODULE__::_rpc('variable_size', $self->{name}) }
+
+sub FIRSTKEY ($self) {
+    my $keys = __MODULE__::_rpc('variable_keys', $self->{name}) // [];
+    $self->{iter} = {map { $_ => 1 } @$keys};
+    return each %{$self->{iter}};
+}
+sub NEXTKEY ($self, $lastkey = undef) { scalar each %{$self->{iter}} }
+"""
 
 
-def _subs(exports: tuple[str, ...], export_ok: tuple[str, ...], methods: tuple[str, ...] = ()) -> str:
-    """Render one forwarding subroutine per exported name or distribution method."""
-    subs = [f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n" for name in [*exports, *export_ok]]
-    subs.extend(f"sub {name} ($self, @args) {{ _rpc('{name}', @args) }}\n" for name in methods)
-    return "".join(subs)
+CONVERT_CALLBACK = (
+    "my $ret = _rpc('get_variable', 'NAME'); "
+    "return ref $ret eq 'HASH' && exists $ret->{callback} ? main::_lookup_callback($ret->{callback}) : $ret"
+)
+
+
+def _accessor(name: str, sigil: str, callbacks: frozenset[str]) -> tuple[str, str]:
+    """Render the get_/set_ accessor pair for one package variable."""
+    if sigil == "%":
+        return (
+            f"sub get_{name} (@args) {{ _rpc('get_variable_key', '{name}', @args) }}\n",
+            f"sub set_{name} (@args) {{ _rpc('set_variable_key', '{name}', @args) }}\n",
+        )
+    getter = (
+        f"sub get_{name} () {{ {CONVERT_CALLBACK.replace('NAME', name)} }}\n"
+        if name in callbacks
+        else f"sub get_{name} () {{ _rpc('get_variable', '{name}') }}\n"
+    )
+    return getter, f"sub set_{name} ($value) {{ _rpc('set_variable', '{name}', $value) }}\n"
+
+
+def _accessors(variables: tuple[tuple[str, str], ...], callbacks: frozenset[str]) -> str:
+    """Render the get_/set_ accessor pairs for every declared package variable."""
+    return "".join("".join(_accessor(name, sigil, callbacks)) for sigil, name in variables)
+
+
+def _subs(spec: ModuleSpec) -> str:
+    """Render one forwarding subroutine per exported name, method or accessor."""
+    subs = []
+    for name in [*spec.exports, *spec.export_ok]:
+        remote = spec.aliases.get(name, name)
+        call = f"_rpc('{remote}', @args)"
+        if name in spec.list_returns:
+            subs.append(f"sub {name} (@args) {{ my $ret = {call}; return wantarray ? @{{$ret // []}} : $ret }}\n")
+        else:
+            subs.append(f"sub {name} (@args) {{ {call} }}\n")
+    subs.extend(f"sub {name} ($self, @args) {{ _rpc('{name}', @args) }}\n" for name in spec.methods)
+    return "".join(subs) + spec.extra + _accessors(spec.variables, spec.callbacks)
+
+
+def _declarations(variables: tuple[tuple[str, str], ...]) -> str:
+    """Render the ``our`` declarations for the tied package variables."""
+    if not variables:
+        return ""
+    return "\n" + "".join(f"our {sigil}{name};\n" for sigil, name in variables)
+
+
+def _tie_blocks(module: str, variables: tuple[tuple[str, str], ...]) -> str:
+    """Render the tie statements that bind the package variables to the Python values."""
+    if not variables:
+        return ""
+    ties = "".join(f"\ntie {sigil}{name}, '{module}::Variable', '{module}', '{name}';" for sigil, name in variables)
+    return "\n" + ties + "\n"
 
 
 def render(module: str) -> str:
     """Render the forwarder source for one module name."""
-    if module not in FORWARDER_MODULES:
+    spec = FORWARDER_MODULES.get(module)
+    if spec is None:
         message = f"no forwarder for module {module}"
         raise ValueError(message)
-    exports, export_ok = FORWARDER_MODULES[module]
     return TEMPLATE.format(
         module=module,
-        variables=TESTAPI_VARIABLES if module == "testapi" else "",
-        exports=" ".join(exports),
-        export_ok=" ".join(export_ok),
-        refresh=TESTAPI_REFRESH if module == "testapi" else "",
-        subs=_subs(exports, export_ok, MODULE_METHODS.get(module, ())) + MODULE_EXTRA.get(module, ""),
+        prelude=spec.prelude,
+        declarations=_declarations(spec.variables),
+        exports=" ".join(spec.exports),
+        export_ok=" ".join(spec.export_ok),
+        refresh=spec.refresh,
+        subs=_subs(spec),
+        rpc_return="return _objects($ret);" if spec.object_methods else "return $ret;",
+        object_block=(
+            OBJECT_HELPERS.replace("__MODULE__", module) + OBJECT_CLASS.replace("__MODULE__", module)
+            if spec.object_methods
+            else ""
+        ),
+        tie_class=TIE_CLASS.replace("__MODULE__", module) if spec.variables else "",
+        tie_blocks=_tie_blocks(module, spec.variables),
     )
 
 
