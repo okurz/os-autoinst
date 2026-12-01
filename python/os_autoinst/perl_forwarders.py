@@ -123,9 +123,32 @@ MMAPI_EXPORTS = (
     "get_current_job_id",
 )
 
-OSUTILS_EXPORTS = ("qv", "quote", "run", "runcmd", "runcmd_out", "run_diag", "port_details", "wait_attempt")
+OSUTILS_EXPORTS = (
+    "qv",
+    "quote",
+    "run",
+    "runcmd",
+    "runcmd_out",
+    "run_diag",
+    "port_details",
+    "wait_attempt",
+    "gen_params",
+    "dd_gen_params",
+    "find_bin",
+    "attempt",
+)
 
-NEEDLE_EXPORTS = ("init", "default_needles_dir", "needles_dir", "set_needles_dir", "tags", "all")
+NEEDLE_EXPORTS = (
+    "init",
+    "default_needles_dir",
+    "needles_dir",
+    "set_needles_dir",
+    "tags",
+    "all",
+    "clean_image_cache",
+    "image_cache_size",
+    "is_click_point_valid",
+)
 
 
 @dataclass(frozen=True)
@@ -145,6 +168,8 @@ class ModuleSpec:
     callbacks: frozenset[str] = frozenset()
     object_methods: frozenset[str] = frozenset()
     aliases: dict[str, str] = field(default_factory=dict)
+    in_place: frozenset[str] = frozenset()
+    positional_only: bool = False
     prelude: str = ""
     list_returns: frozenset[str] = frozenset()
     extra: str = ""
@@ -182,13 +207,20 @@ FORWARDER_MODULES: dict[str, ModuleSpec] = {
             " return $self; }\n"
         ),
     ),
-    "osutils": ModuleSpec(export_ok=OSUTILS_EXPORTS, list_returns=frozenset({"qv", "run", "runcmd_out"})),
+    "osutils": ModuleSpec(
+        export_ok=OSUTILS_EXPORTS,
+        positional_only=True,
+        list_returns=frozenset({"qv", "run", "runcmd_out"}),
+        in_place=frozenset({"gen_params", "dd_gen_params"}),
+    ),
     "needle": ModuleSpec(
         export_ok=NEEDLE_EXPORTS,
+        positional_only=True,
         variables=(("%", "needles"), ("%", "tags"), ("$", "cleanuphandler")),
         callbacks=frozenset({"cleanuphandler"}),
-        object_methods=frozenset({"has_tag", "has_property", "get_property_value", "unregister"}),
+        object_methods=frozenset({"has_tag", "has_property", "get_property_value", "unregister", "register"}),
         aliases={"tags": "tags_search", "all": "all_needles"},
+        extra="sub new ($class, @args) { _rpc('Needle', @args) }\n",
         list_returns=frozenset({"all"}),
     ),
 }
@@ -215,16 +247,28 @@ TEMPLATE = textwrap.dedent(
     our @EXPORT = qw({exports});
     our @EXPORT_OK = qw({export_ok});
 
-    sub import ($class) {{
+    sub import ($class, @args) {{
         strict->import;
         warnings->import;
         my $caller = caller;
+        my @wanted = @args ? map {{ $_ eq ':DEFAULT' ? @EXPORT : $_ }} @args : @EXPORT;
+        my %exported = map {{ $_ => 1 }} (@EXPORT, @EXPORT_OK);
         no strict 'refs';
-        *{{"${{caller}}::$_"}} = \\&{{"${{class}}::$_"}} for (@EXPORT, @EXPORT_OK);
+        for my $name (@wanted) {{
+            die qq{{"$name" is not exported by the $class module\\n}} unless $exported{{$name}};
+            *{{"${{caller}}::$name"}} = \\&{{"${{class}}::$name"}};
+        }}
     {refresh}}}
 
+    sub _wire ($value) {{
+        return {{callback => main::_register_callback($value)}} if ref $value eq 'CODE';
+        return [map {{ _wire($_) }} @$value] if ref $value eq 'ARRAY';
+        return {{map {{ $_ => _wire($value->{{$_}}) }} keys %$value}} if ref $value eq 'HASH';
+        return $value;
+    }}
+
     sub _rpc ($func, @args) {{
-        my $response = main::rpc_call('{module}', $func, \\@args);
+        my $response = main::rpc_call('{module}', $func, [map {{ _wire($_) }} @args]{named_suffix});
         die $response->{{error}} if ref $response eq 'HASH' && $response->{{error}};
         my $ret = ref $response eq 'HASH' ? $response->{{ret}} : $response;
         {rpc_return}
@@ -272,8 +316,11 @@ sub _fetch ($self, @args) {
 sub FETCH ($self, @args) { _fetch($self, @args) }
 sub STORE ($self, @args) {
     my $value = pop @args;
-    $value = {callback => main::_register_callback($value)} if ref $value eq 'CODE';
-    __MODULE__::_rpc($self->{kind} eq 'hash' ? 'set_variable_key' : 'set_variable', $self->{name}, @args, $value);
+    my $previous = $self->{handle};
+    my $payload = __MODULE__::_wire($value);
+    $self->{handle} = ref $payload eq 'HASH' ? $payload->{callback} : undef;
+    __MODULE__::_rpc($self->{kind} eq 'hash' ? 'set_variable_key' : 'set_variable', $self->{name}, @args, $payload);
+    main::_release_callback($previous) if defined $previous && $previous != ($self->{handle} // -1);
     return $value;
 }
 sub DELETE ($self, @args) { __MODULE__::_rpc('delete_variable_key', $self->{name}, @args) }
@@ -322,6 +369,10 @@ def _subs(spec: ModuleSpec) -> str:
     for name in [*spec.exports, *spec.export_ok]:
         remote = spec.aliases.get(name, name)
         call = f"_rpc('{remote}', @args)"
+        if name in spec.in_place:
+            inner = call.replace("@args", "$params, @args")
+            subs.append(f"sub {name} ($params, @args) {{ @$params = @{{{inner} // []}}; return }}\n")
+            continue
         if name in spec.list_returns:
             subs.append(f"sub {name} (@args) {{ my $ret = {call}; return wantarray ? @{{$ret // []}} : $ret }}\n")
         else:
@@ -358,6 +409,7 @@ def render(module: str) -> str:
         exports=" ".join(spec.exports),
         export_ok=" ".join(spec.export_ok),
         refresh=spec.refresh,
+        named_suffix=", {}" if spec.positional_only else "",
         subs=_subs(spec),
         rpc_return="return _objects($ret);" if spec.object_methods else "return $ret;",
         object_block=(

@@ -40,7 +40,7 @@ RUNNER = textwrap.dedent(
       lf failok log_name public nocheck quiet output type_command proceed_on_failure check
       check_typing_cmd buffer_size no_regex record_output record_command capture_name
       internal_marker marker_pattern hold_duration button clicktime dclick mousehide point_id
-      stilltime interval allow_regex name run_args reload_needles);
+      stilltime interval allow_regex name run_args reload_needles prefix no_quotes);
 
     sub _split_args (@args) {
         my $count = scalar @args;
@@ -73,9 +73,10 @@ RUNNER = textwrap.dedent(
         die "os-autoinst host disconnected\n";
     }
 
-    sub rpc_call ($module, $func, $args) {
-        my ($positional, $named) = _split_args(@$args);
-        return _roundtrip({cmd => 'call', module => $module, func => $func, args => $positional, named => $named});
+    sub rpc_call ($module, $func, $args, $named = undef) {
+        my ($positional, $split_named) = defined $named ? ($args, $named) : _split_args(@$args);
+        return _roundtrip({cmd => 'call', module => $module, func => $func,
+                args => $positional, named => $split_named});
     }
 
     sub loadtest ($script, @args) {
@@ -91,6 +92,8 @@ RUNNER = textwrap.dedent(
         $callbacks{++$next_callback} = $code;
         return $next_callback;
     }
+
+    sub _release_callback ($handle) { delete $callbacks{$handle} }
 
     sub _lookup_callback ($handle) {
         die "unknown callback handle $handle\n" unless $callbacks{$handle};
@@ -320,6 +323,8 @@ class PerlHost:
                     return None
                 raise
             return None
+        args = [self._callable_args(value) for value in args]
+        named = {key: self._callable_args(value) for key, value in (named or {}).items()}
         if func in VARIABLE_CALLS:
             return self._variable_call(module, func, args)
         if func == "object_method":
@@ -329,8 +334,11 @@ class PerlHost:
         if not callable(fn):
             msg = f"Undefined subroutine &{module}::{func} called"
             raise RuntimeError(msg)  # ruff: ignore[type-check-without-type-error]
-        ret = fn(*args, **(named or {}))
-        return self._export(module, ret) if module in perl_forwarders.OBJECT_METHODS else ret
+        return self._export(module, fn(*args, **(named or {})))
+
+    def _variable_result(self, module: str, value: object) -> object:
+        """Serialize one variable read: objects become handles, coderefs their handle."""
+        return _callback_payload(self._export(module, value))
 
     def _object_call(self, module: str, args: list[object]) -> object:
         """Call one method on an object this host handed to Perl as a handle."""
@@ -344,12 +352,26 @@ class PerlHost:
             raise RuntimeError(msg)
         return self._export(module, getattr(target, method)(*args[2:]))
 
+    def _callable_args(self, value: object) -> object:
+        """Turn registered Perl callback handles into callables, recursively."""
+        if isinstance(value, dict):
+            if set(value) == {"callback"}:
+                return PerlCallback(self, int(value["callback"]))  # type: ignore[arg-type]
+            return {key: self._callable_args(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._callable_args(item) for item in value]
+        return value
+
     def _export(self, module: str, value: object) -> object:
         """Replace module objects with handles Perl can carry over JSON."""
         import importlib  # ruff: ignore[import-outside-top-level]
 
         if isinstance(value, (list, tuple)):
             return [self._export(module, item) for item in value]
+        if isinstance(value, dict):
+            return {str(key): self._export(module, item) for key, item in value.items()}
+        if isinstance(value, Path):
+            return str(value)
         needle_class = getattr(importlib.import_module(f"os_autoinst.{module}"), "Needle", None)
         if needle_class is None or not isinstance(value, needle_class):
             return value
@@ -375,23 +397,17 @@ class PerlHost:
         rest = args[1:]
         key = str(rest[0]) if rest else ""
         handlers: dict[str, Callable[[], object]] = {
-            "get_variable": lambda: _callback_payload(value),
-            "set_variable": lambda: setattr(mod, name, self._callback_value(rest[0])),
-            "get_variable_key": lambda: _callback_payload(value.get(key)),
-            "set_variable_key": lambda: value.__setitem__(key, self._callback_value(rest[1])),
-            "delete_variable_key": lambda: _callback_payload(value.pop(key, None)),
+            "get_variable": lambda: self._variable_result(module, value),
+            "set_variable": lambda: setattr(mod, name, self._callable_args(rest[0])),
+            "get_variable_key": lambda: self._variable_result(module, value.get(key)),
+            "set_variable_key": lambda: value.__setitem__(key, self._callable_args(rest[1])),
+            "delete_variable_key": lambda: self._variable_result(module, value.pop(key, None)),
             "variable_exists_key": lambda: key in value,
             "variable_keys": lambda: list(value),
             "variable_clear": lambda: value.clear(),  # ruff: ignore[unnecessary-lambda]
             "variable_size": lambda: len(value),
         }
         return handlers[func]()
-
-    def _callback_value(self, value: object) -> object:
-        """Turn a registered Perl callback handle back into a callable for Python."""
-        if isinstance(value, dict) and set(value) == {"callback"}:
-            return PerlCallback(self, int(value["callback"]))  # type: ignore[arg-type]
-        return value
 
     def _dispatch_loadtest(  # ruff: ignore[no-self-use]
         self,
