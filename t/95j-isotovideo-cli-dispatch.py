@@ -17,6 +17,13 @@ from os_autoinst.isotovideo import cli, llm_analysis, utils
 from os_autoinst.isotovideo import runner as runner_module
 
 
+@pytest.fixture(autouse=True)
+def _restore_global_logger():
+    """Keep the real init_logger call from leaking a file target into later tests."""
+    yield
+    log.logger.path = None
+
+
 class FakeBackend:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
