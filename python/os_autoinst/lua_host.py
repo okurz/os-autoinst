@@ -33,10 +33,40 @@ class LuaHost:
             return f"{self.casedir}/lib/?.lua;{shim};;"
         return f"{shim};;"
 
-    def _dispatch_call(self, func: str, args: list[object]) -> object:  # ruff: ignore[no-self-use]
+    def _perl_names(self, module: str) -> str:
+        """Return the exported and optional names of a Perl test library."""
+        cmd = [
+            "perl",
+            "-I",
+            str(self.casedir / "lib") if self.casedir else ".",
+            f"-M{module}",
+            "-e",
+            f"print join(',', @{module}::EXPORT, @{module}::EXPORT_OK)",
+        ]
+        return subprocess.run(cmd, check=False, capture_output=True, text=True).stdout  # ruff: ignore[subprocess-without-shell-equals-true]
+
+    def _perl_call(self, module: str, func: str, args: list[object]) -> str:
+        """Call one Perl library function and return its scalar result."""
+        cmd = [
+            "perl",
+            "-I",
+            str(self.casedir / "lib") if self.casedir else ".",
+            f"-M{module}",
+            "-e",
+            f"my $r = {module}::{func}(@ARGV); print defined $r && !ref $r ? $r : ''",
+            "--",
+            *[str(arg) for arg in args],
+        ]
+        return subprocess.run(cmd, check=False, capture_output=True, text=True).stdout  # ruff: ignore[subprocess-without-shell-equals-true]
+
+    def _dispatch_call(self, func: str, args: list[object]) -> object:
         """Call one Python testapi function named by the Lua shim."""
         from os_autoinst import testapi  # ruff: ignore[import-outside-top-level]
 
+        if func == "__perl_names":
+            return self._perl_names(str(args[0]))
+        if func == "__perl_call":
+            return self._perl_call(str(args[0]), str(args[1]), list(args[2:]))
         fn: Callable[..., object] | None = getattr(testapi, func, None)
         if callable(fn):
             return fn(*args)

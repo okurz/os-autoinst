@@ -16,7 +16,7 @@ SAMPLE_PM = textwrap.dedent(
     use feature 'signatures';
     use testapi;
     sub new ($class) { bless {}, $class }
-    sub run ($self, $run_args) {
+    sub run ($self, $run_args = undef) {
         main::loadtest('tests/other.pm', name => 'other#1');
         main::loadtest('tests/another.pm');
         testapi::assert_screen(['a', 'b'], timeout => 30);

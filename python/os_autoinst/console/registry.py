@@ -76,9 +76,9 @@ class ConsoleRegistry:
             return override
         backend_impl = self._env.get("OS_AUTOINST_IMPL_BACKEND") or self._variables.get("OS_AUTOINST_IMPL_BACKEND")
         backend = str(self._variables.get("BACKEND", "")).lower()
-        if backend == "svirt" and backend_impl == "python":
+        if backend_impl == "python":
             class_name = self._config.get(name, {}).get("class", "")
-            if class_name in _SVIRT_CONSOLE_CLASSES:
+            if backend == "svirt" and class_name in _SVIRT_CONSOLE_CLASSES:
                 return "python"
         return "legacy"
 
@@ -107,6 +107,10 @@ class ConsoleRegistry:
         if self.implementation(name) != "python":
             raise LegacyConsoleError(ERR_LEGACY.format(name=name))
         class_name = self._config[name].get("class", "")
+        if class_name in {"vnc-base", "consoles::vnc_base"} and class_name not in self._classes:
+            from os_autoinst.console.vnc import VncConsole  # ruff: ignore[import-outside-top-level]
+
+            self._classes[class_name] = VncConsole
         console_class = self._classes.get(class_name)
         if console_class is None:
             raise BackendError(ERR_UNKNOWN_CLASS.format(class_name=class_name, name=name))

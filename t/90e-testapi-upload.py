@@ -34,7 +34,7 @@ def test_upload_logs_and_assets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     asset_file = str(tmp_path / "image.qcow2")
     assert testapi.upload_logs(log_file) == "tests-upload-my.log"
     assert commands[-1][0] == (
-        f"curl --form upload=@{log_file} --form upname=tests-upload-my.log http://localhost:20013//uploadlog/my.log"
+        f"curl --form upload=@{log_file} --form upname=tests-upload-my.log http://localhost:15223//uploadlog/my.log"
     )
 
     testapi.upload_logs(log_file, log_name="custom.log", failok=1, timeout=20)

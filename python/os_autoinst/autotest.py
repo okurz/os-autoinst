@@ -201,18 +201,21 @@ def loadtest(
     scheduled_basenames[mod_name] = abs_path
 
     fullname = f"{category}-{mod_name}"
-    try:
-        mod = importlib.import_module(f"tests.{mod_name}")
-        test_cls = getattr(mod, mod_name)
-        test: BaseTest = test_cls(category=category)
-    except (ImportError, AttributeError) as err:
-        from os_autoinst import state  # ruff: ignore[import-outside-top-level]
+    if script_path.suffix == ".pm" and _perl_host is not None:
+        test: BaseTest = _perl_test_proxy(category)
+    elif script_path.suffix == ".lua":
+        test = _lua_test(script_path, category)
+    else:
+        try:
+            test = _python_test(script_path, mod_name, category, script)
+        except (ImportError, AttributeError) as err:
+            from os_autoinst import state  # ruff: ignore[import-outside-top-level]
 
-        message = f"unable to load {script}, check the log for the cause (e.g. syntax error)"
-        state.serialize_state("tests", message)
-        msg = f"error on {script}: {err}"
-        log.fctwarn(msg)
-        raise RuntimeError(msg) from err
+            message = f"unable to load {script}, check the log for the cause (e.g. syntax error)"
+            state.serialize_state("tests", message)
+            msg = f"error on {script}: {err}"
+            log.fctwarn(msg)
+            raise RuntimeError(msg) from err
 
     test.name = mod_name
     test.class_name = mod_name
@@ -243,6 +246,99 @@ def loadtest(
         write_test_order()
     log.diag(f"scheduling {test.name} {script}")
     return test
+
+
+def _python_test(script_path: Path, mod_name: str, category: str, script: str) -> BaseTest:
+    try:
+        mod = importlib.import_module(f"tests.{mod_name}")
+        test_cls = getattr(mod, mod_name)
+        return test_cls(category=category)
+    except (ImportError, AttributeError):
+        if script_path.suffix != ".py":
+            raise
+    module = _load_python_file(script_path, mod_name)
+    test_cls = getattr(module, mod_name, None)
+    if isinstance(test_cls, type):
+        return test_cls(category=category)
+    test = _python_module_test(module, category)
+    test.script = script
+    return test
+
+
+def _load_python_file(script_path: Path, mod_name: str) -> object:
+    import importlib.util  # ruff: ignore[import-outside-top-level]
+    import sys  # ruff: ignore[import-outside-top-level]
+
+    spec = importlib.util.spec_from_file_location(mod_name, script_path)
+    if spec is None or spec.loader is None:
+        msg = f"Unable to load {script_path}"
+        raise ImportError(msg)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    package_dir = str(Path(__file__).resolve().parent)
+    if package_dir not in sys.path:
+        sys.path.insert(0, package_dir)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _python_module_test(module: object, category: str) -> BaseTest:
+    from os_autoinst.basetest import BaseTest  # ruff: ignore[import-outside-top-level]
+
+    class PythonModuleTest(BaseTest):
+        def run(self, run_args: object = None) -> None:
+            del run_args
+            module.run(self)  # type: ignore[attr-defined]
+
+        def test_flags(self) -> dict[str, object]:
+            flags = getattr(module, "test_flags", None)
+            return dict(flags(self)) if callable(flags) else {}
+
+        def post_fail_hook(self) -> int:
+            hook = getattr(module, "post_fail_hook", None)
+            return int(hook(self)) if callable(hook) else 1
+
+    return PythonModuleTest(category=category)
+
+
+def _lua_test(script_path: Path, category: str) -> BaseTest:
+    from os_autoinst.basetest import BaseTest  # ruff: ignore[import-outside-top-level]
+    from os_autoinst.lua_host import LuaHost  # ruff: ignore[import-outside-top-level]
+
+    class LuaTestProxy(BaseTest):
+        def run(self, run_args: object = None) -> None:  # ruff: ignore[no-self-use]
+            del run_args
+            response = LuaHost(autoinst_vars.get_var("CASEDIR")).run_script(script_path)
+            if response.get("status") != "ok":
+                msg = str(response.get("stdout") or f"lua test {script_path} failed")
+                raise RuntimeError(msg)
+
+    return LuaTestProxy(category=category)
+
+
+def _perl_test_proxy(category: str) -> BaseTest:
+    from os_autoinst.basetest import BaseTest  # ruff: ignore[import-outside-top-level]
+
+    host = _perl_host
+
+    class PerlTestProxy(BaseTest):
+        def test_flags(self) -> dict[str, object]:
+            return host.test_flags(self.class_name)  # type: ignore[attr-defined]
+
+        def is_applicable(self) -> bool:
+            return host.is_applicable(self.class_name)  # type: ignore[attr-defined]
+
+        def run(self, run_args: object = None) -> None:
+            response = host.run_module(self.class_name, run_args)  # type: ignore[attr-defined]
+            if response.get("status") != "ok":
+                msg = str(response.get("message") or f"test module {self.class_name} failed")
+                raise RuntimeError(msg)
+
+        def post_fail_hook(self) -> int:
+            host.post_fail_hook(self.class_name)  # type: ignore[attr-defined]
+            return 1
+
+    return PerlTestProxy(category=category)
 
 
 def make_snapshot(sname: str) -> object:
@@ -356,6 +452,15 @@ def runalltests() -> int:
     return 1
 
 
+def _load_schedule_for_autotest() -> None:
+    if testorder or not autoinst_vars.get_var("CASEDIR"):
+        return
+    from os_autoinst.isotovideo import utils  # ruff: ignore[import-outside-top-level]
+
+    _ensure_perl_host()
+    utils.load_test_schedule()
+
+
 def run_all() -> None:
     """Top-level test runner loop communicating with orchestrator."""
     global tests_running  # ruff: ignore[global-statement]
@@ -363,6 +468,7 @@ def run_all() -> None:
     died = 0
     completed = 0
     try:
+        _load_schedule_for_autotest()
         completed = runalltests()
     except Exception as err:  # ruff: ignore[blind-except]
         log.fctwarn(f"runalltests failed: {err}")
@@ -402,8 +508,7 @@ class AutotestProcess:
 _perl_host: object = None
 
 
-def load_main(main_path: str | Path) -> object:
-    """Load main.pm through the persistent Perl host."""
+def _ensure_perl_host() -> object:
     global _perl_host  # ruff: ignore[global-statement]
     if _perl_host is None:
         from os_autoinst.perl_host import PerlHost  # ruff: ignore[import-outside-top-level]
@@ -414,7 +519,12 @@ def load_main(main_path: str | Path) -> object:
         )
         host.start()
         _perl_host = host
-    return _perl_host.load_main(main_path)  # type: ignore[attr-defined]
+    return _perl_host
+
+
+def load_main(main_path: str | Path) -> object:
+    """Load main.pm through the persistent Perl host."""
+    return _ensure_perl_host().load_main(main_path)  # type: ignore[attr-defined]
 
 
 def _child_main() -> int:
@@ -430,6 +540,9 @@ def _child_main() -> int:
     isotovideo = sock
     log.diag(f"GOT {line.decode().strip()}")
     autoinst_vars.load_vars()
+    from os_autoinst import testapi  # ruff: ignore[import-outside-top-level]
+
+    testapi.init()
     run_all()
     return 0
 
@@ -442,7 +555,7 @@ def start_process() -> tuple[AutotestProcess, socket.socket]:
     env["OS_AUTOINST_AUTOTEST_FD"] = str(child.fileno())
     env["PYTHONPATH"] = package_parent + os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else package_parent
     process = subprocess.Popen(
-        [sys.executable, "-m", "os_autoinst.autotest"],
+        [sys.executable, "-c", "import sys; from os_autoinst.autotest import _child_main; sys.exit(_child_main())"],
         env=env,
         pass_fds=(child.fileno(),),
     )

@@ -92,4 +92,31 @@ for _, name in ipairs({
     _G[name] = os_autoinst[name]
 end
 
+local function split_names(text)
+    local names = {}
+    for name in text:gmatch("[^,]+") do
+        names[#names + 1] = name
+    end
+    return names
+end
+
+_G.use = function(module, imports)
+    if module == "testapi" or module == "lockapi" or module == "mmapi" then
+        return
+    end
+    local names = imports or split_names(os_autoinst.rpc_call("__perl_names", { module }) or "")
+    for _, name in ipairs(names) do
+        local marker = name:sub(1, 1)
+        if marker ~= "@" and marker ~= "%" and marker ~= "$" then
+            _G[name] = function(...)
+                local result = os_autoinst.rpc_call("__perl_call", { module, name, ... })
+                if type(result) == "string" and tonumber(result) ~= nil then
+                    return tonumber(result)
+                end
+                return result
+            end
+        end
+    end
+end
+
 return os_autoinst
