@@ -11,6 +11,7 @@ use Mojo::Base -base, -signatures;
 use autodie ':all';
 
 use Carp 'croak';
+use Feature::Compat::Try;
 use Fcntl qw(F_GETFD F_SETFD FD_CLOEXEC);
 use Mojo::JSON 'to_json';
 use File::Path 'remove_tree';
@@ -102,10 +103,15 @@ sub read_serial ($self, $position) {
 sub process ($self) { $self->{backend_process} }
 
 sub stop ($self) {
-    return unless $self->{backend_process}->is_running;
+    my $process = $self->{backend_process};
+    return unless $process->is_running;
 
-    $self->stop_backend() if $self->{backend_process}->channel_out;
-    close $self->{backend_process}->channel_out if $self->{backend_process}->channel_out;
+    if ($process->channel_out) {
+        try { $self->stop_backend() }
+        catch ($e) { diag "python backend stopped without answering: $e" }
+    }
+    unlink 'backend.run' if -e 'backend.run';
+    close $process->channel_out if $process->channel_out;
     close $self->{backend_process}->channel_in if $self->{backend_process}->channel_in;
     $self->{backend_process}->channel_in(undef);
     $self->{backend_process}->channel_out(undef);
