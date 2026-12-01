@@ -289,7 +289,7 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/29-backend-generalhw.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/generalhw.py" t/89-generalhw.py
+            python_coverage_for "python/os_autoinst/backend/generalhw.py" t/96-generalhw.py
             ;;
         s4-ipmi)
             style_gates || return 1
