@@ -31,6 +31,7 @@ from os_autoinst.console.registry import ConsoleRegistry
 
 _CURRENT = None
 
+
 class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend, ConsoleBackend):
     """The backend process: command dispatch, capture loop and console access."""
 
