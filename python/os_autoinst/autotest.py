@@ -539,7 +539,11 @@ def _child_main() -> int:
     global isotovideo  # ruff: ignore[global-statement]
     isotovideo = sock
     log.diag(f"GOT {line.decode().strip()}")
-    autoinst_vars.load_vars(Path(os.environ.get("OS_AUTOINST_WORKDIR", "."), "vars.json"))
+    vars_path = Path(os.environ.get("OS_AUTOINST_WORKDIR", "."), "vars.json")
+    loaded = autoinst_vars.load_vars(vars_path)
+    log.diag(
+        f"Python autotest vars {vars_path} loaded={loaded} cwd={Path.cwd()} CASEDIR={autoinst_vars.get_var('CASEDIR')}"
+    )
     from os_autoinst import testapi  # ruff: ignore[import-outside-top-level]
 
     testapi.init()
