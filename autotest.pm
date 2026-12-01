@@ -8,6 +8,7 @@ use Mojo::Base -strict, -signatures;
 
 use bmwqemu;
 use Exporter 'import';
+use Fcntl qw(F_GETFD F_SETFD FD_CLOEXEC);
 use Feature::Compat::Try;
 use File::Basename;
 use Socket;
@@ -474,10 +475,12 @@ sub start_python_process () {
             $SIG{HUP} = 'DEFAULT';
             $SIG{CHLD} = 'DEFAULT';
             $0 = "$0: autotest";
+            my $flags = fcntl $isotovideo, F_GETFD, 0;
+            fcntl $isotovideo, F_SETFD, $flags & ~FD_CLOEXEC;
             $ENV{OS_AUTOINST_AUTOTEST_FD} = fileno $isotovideo;
             my $pythonpath = "$bmwqemu::topdir/python";
             $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
-            exec $^X, '-m', 'os_autoinst.autotest';
+            exec 'python3', '-c', 'import sys; from os_autoinst.autotest import _child_main; sys.exit(_child_main())';
             die "unable to exec Python autotest: $!";
         },
         sleeptime_during_kill => 0.1,
