@@ -35,17 +35,41 @@ pub fn read(path: &Path) -> Option<Image> {
     Some(Image::from_raw(width, height, bytes))
 }
 
+/// What `write_status` did, so the bindings can keep the old distinction
+/// between an unwritable path and a format the core does not encode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteStatus {
+    Written,
+    Unsupported,
+    Failed,
+}
+
+/// Decode an in-memory stream the way `imdecode` does, for the formats the
+/// migration keeps. JPEG is not bit-identical to libjpeg-turbo; see the S2b
+/// plan, which excludes it from byte parity.
+pub fn decode(data: &[u8]) -> Option<Image> {
+    let reader = ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let decoded: DynamicImage = reader.decode().ok()?;
+    let rgb = decoded.to_rgb8();
+    let (width, height) = (rgb.width() as usize, rgb.height() as usize);
+    let mut bytes = rgb.into_raw();
+    to_bgr(&mut bytes);
+    Some(Image::from_raw(width, height, bytes))
+}
+
 /// Encode based on the extension, as `imwrite` does. Only the formats the
 /// migration keeps are supported.
-pub fn write(image: &Image, path: &Path) -> bool {
+pub fn write_status(image: &Image, path: &Path) -> WriteStatus {
     if image.width == 0 || image.height == 0 {
-        return false;
+        return WriteStatus::Failed;
     }
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase);
-    match extension.as_deref() {
+    let written = match extension.as_deref() {
         Some("png") => {
             let rgb = to_rgb(image);
             let buffer =
@@ -54,8 +78,18 @@ pub fn write(image: &Image, path: &Path) -> bool {
             buffer.save_with_format(path, ImageFormat::Png).is_ok()
         }
         Some("ppm" | "pnm") => std::fs::write(path, image.to_ppm()).is_ok(),
-        _ => false,
+        _ => return WriteStatus::Unsupported,
+    };
+    if written {
+        WriteStatus::Written
+    } else {
+        WriteStatus::Failed
     }
+}
+
+/// Encode based on the extension, as `imwrite` does.
+pub fn write(image: &Image, path: &Path) -> bool {
+    write_status(image, path) == WriteStatus::Written
 }
 
 #[cfg(test)]
@@ -70,6 +104,10 @@ mod tests {
         let flat = Image::new(1, 0);
         assert!(!write(&flat, &directory.join("tinycv-flat.png")));
         let image = Image::from_raw(1, 1, vec![1, 2, 3]);
+        assert_eq!(
+            write_status(&image, &directory.join("tinycv-unknown.bmp")),
+            WriteStatus::Unsupported
+        );
         assert!(!write(&image, &directory.join("tinycv-unknown.bmp")));
     }
 }

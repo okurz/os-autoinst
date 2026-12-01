@@ -147,7 +147,9 @@ fn compare_search(
             &mut legacy_count,
         );
         let mut rust_similarity: c_double = 0.0;
-        let found = crate::image_search(
+        let mut found = [0 as c_int; 2];
+        let mut rust_count: size_t = 0;
+        crate::image_search(
             rust_scene,
             rust_needle,
             x,
@@ -156,22 +158,14 @@ fn compare_search(
             height,
             margin,
             &mut rust_similarity,
+            found.as_mut_ptr(),
+            &mut rust_count,
         );
-        let found = if found.start.is_null() {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(found.start, found.finish.offset_from(found.start) as usize)
-        };
         expect_equal(
             "image_search",
             input,
             (legacy_count, legacy_x, legacy_y, legacy_similarity),
-            (
-                found.len(),
-                *found.first().unwrap_or(&0),
-                *found.get(1).unwrap_or(&0),
-                rust_similarity,
-            ),
+            (rust_count, found[0], found[1], rust_similarity),
         );
     }
 }
@@ -346,24 +340,20 @@ pub fn run_differential_corpus() {
         for (x, y) in [(0, 0), (5, 5), (39, 39)] {
             let (mut b, mut g, mut r) = (0, 0, 0);
             legacy_image_get_pixel(legacy, x, y, &mut b, &mut g, &mut r);
-            let pixel = crate::image_get_pixel(rust, x, y);
+            let (mut rust_b, mut rust_g, mut rust_r) = (0, 0, 0);
+            crate::image_get_pixel(rust, x, y, &mut rust_b, &mut rust_g, &mut rust_r);
             expect_equal(
                 "image_get_pixel",
                 &format!("{x},{y}"),
                 (b, g, r),
-                (pixel.0, pixel.1, pixel.2),
+                (rust_b, rust_g, rust_r),
             );
         }
         let (mut r, mut g, mut b) = (0.0f32, 0.0f32, 0.0f32);
         legacy_image_avgcolor(legacy, &mut r, &mut g, &mut b);
-        let avg = crate::image_avgcolor(rust);
-        let avg = std::slice::from_raw_parts(avg.start, 3);
-        expect_equal(
-            "image_avgcolor",
-            "thresholded",
-            (r, g, b),
-            (avg[0], avg[1], avg[2]),
-        );
+        let mut avg = [0.0f32; 3];
+        crate::image_avgcolor(rust, avg.as_mut_ptr());
+        expect_equal("image_avgcolor", "thresholded", (r, g, b), (avg[0], avg[1], avg[2]));
     }
 
     let other_pixels = gradient(40, 40)
@@ -578,7 +568,7 @@ pub fn run_differential_corpus() {
                 "image_write",
                 path,
                 legacy_image_write(legacy_file, c_out.as_ptr()),
-                crate::image_write(rust_file, c_out.as_ptr()),
+                crate::image_write(rust_file, c_out.as_ptr()) == 1,
             );
             let legacy_written = legacy_image_read(c_out.as_ptr());
             let rust_written = crate::image_read(c_out.as_ptr());
@@ -840,12 +830,13 @@ pub fn run_differential_corpus() {
                 crate::image_set_vnc_color(rust_info, index, 10 + index, 20 + index, 30 + index);
                 let (mut b, mut g, mut r) = (0, 0, 0);
                 legacy_image_get_vnc_color(legacy_info, index, &mut b, &mut g, &mut r);
-                let colour = crate::image_get_vnc_color(rust_info, index);
+                let (mut rust_b, mut rust_g, mut rust_r) = (0, 0, 0);
+                crate::image_get_vnc_color(rust_info, index, &mut rust_b, &mut rust_g, &mut rust_r);
                 expect_equal(
                     "image_get_vnc_color",
                     &input,
                     (b, g, r),
-                    (colour.0, colour.1, colour.2),
+                    (rust_b, rust_g, rust_r),
                 );
             }
         }
