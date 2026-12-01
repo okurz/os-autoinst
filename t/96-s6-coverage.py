@@ -1,11 +1,10 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
-# ruff: file-ignore[private-member-access, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, unused-method-argument, unused-lambda-argument, builtin-import-shadowing, protected-access, magic-value-comparison]
+# ruff: file-ignore[private-member-access, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, unused-method-argument, unused-lambda-argument, builtin-import-shadowing, magic-value-comparison]
 
 from __future__ import annotations
 
 import json
-import os
 import socket
 import types
 from pathlib import Path
@@ -20,7 +19,7 @@ from os_autoinst.backend.consoles import ConsoleBackend
 class FakeNeedle:
     unregistered = False
     file = "fake.png"
-    area = [{"type": "match", "xpos": 0, "ypos": 0, "width": 1, "height": 1, "margin": 0}]
+    area = ({"type": "match", "xpos": 0, "ypos": 0, "width": 1, "height": 1, "margin": 0},)
 
     def get_image(self):
         return object()
@@ -37,9 +36,9 @@ class FakeImage:
         return types.SimpleNamespace(similarity=1_000_000)
 
 
-def test_backend_assert_screen_helpers(monkeypatch):
+def test_backend_assert_screen_helpers(monkeypatch, tmp_path):
     monkeypatch.setattr(autotest, "isotovideo", None)
-    backend = Backend({"CASEDIR": "/tmp"})
+    backend = Backend({"CASEDIR": str(tmp_path)})
     monkeypatch.setattr(backend, "cont_vm", lambda: "resumed")
     assert backend.resume_vm() == "resumed"
     assert backend.set_assert_screen_timeout(1) > 0
@@ -90,9 +89,9 @@ def test_basetest_records_serial_result(monkeypatch):
     assert results[0][1]["result"] == "ok"
 
 
-def test_lua_host_perl_helpers(monkeypatch):
+def test_lua_host_perl_helpers(monkeypatch, tmp_path):
     monkeypatch.setattr(lua_host.subprocess, "run", lambda *_args, **_kwargs: types.SimpleNamespace(stdout="names"))
-    host = lua_host.LuaHost(Path("/tmp"))
+    host = lua_host.LuaHost(tmp_path)
     assert host._dispatch_call("__perl_names", ["testapi"]) == "names"
     assert host._dispatch_call("__perl_call", ["module", "func", 1]) == "names"
     assert host._dispatch_call("missing", []) is None
@@ -260,7 +259,7 @@ def test_backend_needle_search_edge_paths(monkeypatch):
     class Candidate:
         unregistered = False
         file = "candidate.png"
-        area = [{"type": "match", "xpos": 0, "ypos": 0, "width": 1, "height": 1, "margin": 0}]
+        area = ({"type": "match", "xpos": 0, "ypos": 0, "width": 1, "height": 1, "margin": 0},)
 
         def __init__(self, area, image):
             self.area = area
@@ -312,8 +311,8 @@ def test_autotest_loadtest_pm_lua_and_python_fallback(monkeypatch, tmp_path):
     monkeypatch.setattr(autotest, "_perl_host", None)
     assert autotest.loadtest("tests/samplelua.lua") is not None
     assert autotest._python_test(py, "plain", "tests", "tests/plain.py") is not None
+    monkeypatch.setattr("importlib.util.spec_from_file_location", lambda *_args: None)
     with pytest.raises(ImportError, match="Unable to load"):
-        monkeypatch.setattr("importlib.util.spec_from_file_location", lambda *_args: None)
         autotest._load_python_file(py, "plain")
     monkeypatch.undo()
     autotest._load_python_file(py, "plain")
@@ -337,8 +336,18 @@ def test_basetest_serial_terminal_path(monkeypatch):
     assert results == ["result"]
 
 
+def _plain_object():
+    return object()
+
+
+def test_apply_scalars_ignores_non_dict():
+    host = perl_host.PerlHost()
+    host._apply_scalars(None)
+    host._apply_scalars("not a dict")
+
+
 def test_perl_host_non_callable_distribution_method(monkeypatch):
-    monkeypatch.setattr(autotest, "get_distri", lambda: object())
+    monkeypatch.setattr(autotest, "get_distri", _plain_object)
     host = perl_host.PerlHost()
     with pytest.raises(RuntimeError, match="Undefined subroutine"):
         host._dispatch_call("distribution", "missing", [], {})

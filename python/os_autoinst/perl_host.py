@@ -73,7 +73,17 @@ RUNNER = textwrap.dedent(
 
     sub rpc_call ($module, $func, $args) {
         my ($positional, $named) = _split_args(@$args);
-        return _roundtrip({cmd => 'call', module => $module, func => $func, args => $positional, named => $named});
+        my $payload = {cmd => 'call', module => $module, func => $func, args => $positional, named => $named};
+        if ($module eq 'testapi') {
+            no warnings 'once';
+            $payload->{scalars} = {
+                realname => $testapi::realname,
+                username => $testapi::username,
+                password => $testapi::password,
+                serialdev => $testapi::serialdev,
+            };
+        }
+        return _roundtrip($payload);
     }
 
     sub loadtest ($script, @args) {
@@ -326,9 +336,27 @@ class PerlHost:
                 if response is not None:
                     return response
 
+    def _apply_scalars(self, scalars: object) -> None:  # ruff: ignore[no-self-use]
+        """Copy the Perl package scalars the test handed to `testapi` into Python."""
+        if not isinstance(scalars, dict):
+            return
+        from os_autoinst import testapi_vars  # ruff: ignore[import-outside-top-level]
+
+        setters = {
+            "realname": testapi_vars.set_realname,
+            "username": testapi_vars.set_username,
+            "password": testapi_vars.set_password,
+            "serialdev": testapi_vars.set_serialdev,
+        }
+        for name, setter in setters.items():
+            value = scalars.get(name)
+            if value is not None:
+                setter(str(value))
+
     def _handle_message(self, message: dict[str, object]) -> dict[str, object] | None:
         """Answer one RPC message; a command result is returned, a reply is sent."""
         if message.get("cmd") == "call":
+            self._apply_scalars(message.get("scalars"))
             self._reply(self._call_reply(message))
         elif message.get("cmd") == "loadtest":
             self._reply(self._loadtest_reply(message))
