@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, shared-clock-mock]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
 import pytest
 from os_autoinst import vars as runtime_vars
 from os_autoinst.console import ssh_xterm_vt
@@ -101,9 +101,9 @@ def test_activate_warns_when_sut_port_is_closed(monkeypatch, capsys):
     backend = FakeBackend()
     prepare(monkeypatch, backend)
     monkeypatch.setattr(ssh_xterm_vt, "_ssh_port_open", lambda hostname, port: False)
-    monkeypatch.setattr(ssh_xterm_vt.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(ssh_xterm_vt, "_sleep", lambda _seconds: None)
     clock = iter([0.0, 0.0, 2.0])
-    monkeypatch.setattr(ssh_xterm_vt.time, "time", lambda: next(clock))
+    monkeypatch.setattr(ssh_xterm_vt, "_now", lambda: next(clock))
     monkeypatch.setitem(runtime_vars._VARS, "SSH_XTERM_WAIT_SUT_ALIVE_TIMEOUT", 0)
     console = SshXtermVt("sut", {"hostname": "testhost"}, backend=backend, variables={})
 
@@ -139,9 +139,9 @@ def test_wait_for_ssh_port_defaults(monkeypatch):
 
 def test_wait_for_ssh_port_times_out(monkeypatch, capsys):
     monkeypatch.setattr(ssh_xterm_vt, "_ssh_port_open", lambda hostname, port: False)
-    monkeypatch.setattr(ssh_xterm_vt.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(ssh_xterm_vt, "_sleep", lambda _seconds: None)
     clock = iter([0.0, 0.0, 2.0])
-    monkeypatch.setattr(ssh_xterm_vt.time, "time", lambda: next(clock))
+    monkeypatch.setattr(ssh_xterm_vt, "_now", lambda: next(clock))
     console = SshXtermVt("sut", {}, variables={})
 
     assert console.wait_for_ssh_port("testhost", timeout=0) is False

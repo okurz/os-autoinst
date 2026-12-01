@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 DEFAULT_MAX_RECONNECTS = 5
 RECONNECT_RETRY_DELAY_S = 0.5
 
+_sleep = time.sleep
+
 
 class SshXtermIPMI(LocalXvnc, NetworkConsole):
     """IPMI serial-over-LAN terminal shown in a local Xvnc window."""
@@ -89,6 +91,6 @@ class SshXtermIPMI(LocalXvnc, NetworkConsole):
                 msg = "Too many IPMI SOL errors"
                 raise RuntimeError(msg)
             log.fctwarn(f"IPMI SOL connection died, reconnect {self.reconnects} / {max_errs}")
-            time.sleep(RECONNECT_RETRY_DELAY_S * retry)
+            _sleep(RECONNECT_RETRY_DELAY_S * retry)
             retry += 1
             self.start_sol()

@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, shared-clock-mock]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
 import pytest
 from os_autoinst import vars as runtime_vars
 from os_autoinst.console import ssh_xterm_ipmi
@@ -133,7 +133,7 @@ def test_current_screen_reconnects_until_limit(monkeypatch, capsys):
     monkeypatch.setitem(runtime_vars._VARS, "IPMI_SOL_MAX_RECONNECTS", 1)
     monkeypatch.setattr(LocalXvnc, "current_screen", lambda self: "screen")
     monkeypatch.setattr(ssh_xterm_ipmi.os, "waitpid", lambda pid, options: (123, 0))
-    monkeypatch.setattr(ssh_xterm_ipmi.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(ssh_xterm_ipmi, "_sleep", lambda _seconds: None)
     backend = FakeBackend()
     prepare(monkeypatch)
     console = SshXtermIPMI("sshXtermIPMI", {}, backend=backend, variables={})

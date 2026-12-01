@@ -21,6 +21,9 @@ DEFAULT_WAIT_TIMEOUT = 120
 DEFAULT_SSH_PORT = 22
 SOCKET_TIMEOUT = 1
 
+_sleep = time.sleep
+_now = time.time
+
 
 def _ssh_port_open(hostname: str, port: int) -> bool:
     """Return whether a TCP connection to the SSH port succeeds."""
@@ -92,11 +95,11 @@ class SshXtermVt(LocalXvnc, NetworkConsole):
 
         if wait_timeout <= 0:
             wait_timeout = 1
-        endtime = time.time() + wait_timeout
-        while time.time() < endtime:
+        endtime = _now() + wait_timeout
+        while _now() < endtime:
             if _ssh_port_open(hostname, wait_port):
                 return True
-            time.sleep(1)
+            _sleep(1)
         return False
 
     def kill_ssh(self) -> None:

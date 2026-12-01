@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 PASSWORD_PROMPT = re.compile(r"[Pp]assword:")
 PROMPT_ATTEMPTS = range(-9, 1)
 
+_sleep = time.sleep
+
 
 class SshX3270(LocalXvnc, NetworkConsole):
     """SSH connection driven through an x3270 terminal window."""
@@ -55,6 +57,6 @@ class SshX3270(LocalXvnc, NetworkConsole):
             if attempt == 0:
                 msg = "ssh password prompt timeout"
                 raise RuntimeError(msg)
-            time.sleep(1)
+            _sleep(1)
         s3270.send_3270(f'String("{sshpassword}")')
         s3270.send_3270("ENTER")

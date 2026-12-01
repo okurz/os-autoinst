@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access, shared-clock-mock]
+# ruff: file-ignore[unused-method-argument, unused-lambda-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
 import pytest
 from os_autoinst import vars as runtime_vars
 from os_autoinst.console import ssh_x3270
@@ -52,7 +52,7 @@ def test_activate_connects_and_supplies_password(monkeypatch, capsys):
 def test_activate_times_out_without_password_prompt(monkeypatch):
     monkeypatch.setitem(runtime_vars._VARS, "PARMFILE", {"Hostname": "testhost"})
     monkeypatch.setattr(ssh_x3270, "get_password", lambda: "secret")
-    monkeypatch.setattr(ssh_x3270.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(ssh_x3270, "_sleep", lambda _seconds: None)
     s3270 = FakeS3270([["Connecting..."]] * 10)
     monkeypatch.setattr(SshX3270, "new_3270_console", lambda self, args: {"console": s3270}, raising=False)
     console = SshX3270("sshX3270", {}, backend=FakeBackend(), variables={})
