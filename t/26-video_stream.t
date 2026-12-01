@@ -17,24 +17,11 @@ use lib "$Bin/../external/os-autoinst-common/lib";
 use OpenQA::Test::TimeLimit '5';
 use Test::MockModule;
 use Test::MockObject;
-use Time::HiRes ();
 
 use consoles::video_stream;
 use tinycv;
 
 my $data_dir = dirname(__FILE__) . '/data/';
-
-sub _read_input_commands ($expected) {
-    my @lines;
-    for (1 .. 100) {
-        open my $fh, '<', 'input-commands' or die "open input-commands: $!";
-        @lines = <$fh>;
-        close $fh;
-        Time::HiRes::usleep(10_000);
-        last if @lines >= $expected;
-    }
-    return @lines;
-}
 
 my $mock_console = Test::MockModule->new('consoles::video_stream');
 my %v4l2_ctl_results = ();
@@ -395,10 +382,10 @@ subtest 'v4l2 resolution' => sub {
 };
 
 subtest 'input events' => sub {
-    my @cmds;
+    my ($cmds_fh, @cmds);
     my $console = consoles::video_stream->new(undef, {
             url => 'udp://@:5004',
-            input_cmd => "socat -lf /dev/null STDIO 'EXEC:yes ok!!CREATE:input-commands'",
+            input_cmd => q{sh -c ': > input-commands; while read -r cmd; do printf "%s\n" "$cmd" >> input-commands; echo ok; done'},
     });
     $console->backend($mock_backend);
     $console->activate;
@@ -414,7 +401,8 @@ subtest 'input events' => sub {
     $console->mouse_hide({});
 
     $console->disable;
-    @cmds = _read_input_commands(10);
+    ok open($cmds_fh, '<', 'input-commands'), 'open input-commands';
+    @cmds = <$cmds_fh>;
     is_deeply \@cmds, [
         "mouse_move 320 420\n",
         "mouse_move 325 420\n",
@@ -433,7 +421,8 @@ subtest 'input events' => sub {
     $console->send_key({key => 'ctrl-x'});
     $console->type_string({text => "some test\n"});
     $console->disable;
-    @cmds = _read_input_commands(12);
+    ok open($cmds_fh, '<', 'input-commands'), 'open input-commands';
+    @cmds = <$cmds_fh>;
     is_deeply \@cmds, [
         "a\n",
         "ctrl-x\n",
