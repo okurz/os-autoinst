@@ -91,9 +91,17 @@ def _python_registry(*_args: object, **_kwargs: object) -> dict[str, str]:
 
 
 def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("", 0))
-        return sock.getsockname()[1]
+    for _ in range(100):
+        with socket.socket() as sock:
+            sock.bind(("", 0))
+            port = sock.getsockname()[1]
+        with socket.socket() as neighbour:
+            try:
+                neighbour.bind(("", port + 1))
+            except OSError:
+                continue
+        return port
+    raise RuntimeError("no free port pair")
 
 
 def test_handle_shutdown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
