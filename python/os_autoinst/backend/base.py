@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
 import pathlib
 import signal
@@ -28,6 +29,10 @@ from os_autoinst.backend.serial import SerialBackend
 from os_autoinst.console.registry import ConsoleRegistry
 
 _CURRENT = None
+_IMPLEMENTATIONS = {
+    "qemu": ("os_autoinst.backend.qemu", "QemuBackend"),
+    "vagrant": ("os_autoinst.backend.vagrant", "VagrantBackend"),
+}
 
 
 class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend, ConsoleBackend):
@@ -39,11 +44,11 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         *_args: object,
         **_kwargs: object,
     ) -> Self:
-        """Create a backend instance, delegating to QemuBackend when BACKEND=qemu."""
-        if cls is Backend and (variables or {}).get("BACKEND") == "qemu":
-            from os_autoinst.backend.qemu import QemuBackend  # ruff: ignore[import-outside-top-level]
-
-            return super().__new__(QemuBackend)
+        """Create a backend instance, delegating to the implementation named by BACKEND."""
+        implementation = _IMPLEMENTATIONS.get(str((variables or {}).get("BACKEND")))
+        if cls is Backend and implementation is not None:
+            module = importlib.import_module(implementation[0])
+            return super().__new__(getattr(module, implementation[1]))
         return super().__new__(cls)
 
     def __init__(
