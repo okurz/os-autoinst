@@ -1,7 +1,8 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
-# ruff: file-ignore[private-member-access, shared-clock-mock]
+# ruff: file-ignore[private-member-access]
 
+import types
 from pathlib import Path
 
 import pytest
@@ -156,7 +157,7 @@ def test_launch_vnc_server_retries_transient_errors(monkeypatch):
 
     monkeypatch.setattr(VMWare, "get_vmware_wss_url", get_url)
     monkeypatch.setattr(VMWare, "_start_dewebsockify_process", lambda _self, port, *_rest: port)
-    monkeypatch.setattr(vmware_module.time, "sleep", slept.append)
+    monkeypatch.setattr(vmware_module, "time", types.SimpleNamespace(sleep=slept.append))
     monkeypatch.setattr(vmware_module.log, "diag", logged.append)
     runtime_vars.set_var("VMWARE_VNC_OVER_WS_REQUEST_ATTEMPTS", 1)
     runtime_vars.set_var("VMWARE_VNC_OVER_WS_REQUEST_DELAY", 0)
@@ -171,7 +172,7 @@ def test_launch_vnc_server_does_not_retry_bad_credentials(monkeypatch):
 
     slept = []
     monkeypatch.setattr(VMWare, "get_vmware_wss_url", get_url)
-    monkeypatch.setattr(vmware_module.time, "sleep", slept.append)
+    monkeypatch.setattr(vmware_module, "time", types.SimpleNamespace(sleep=slept.append))
     with pytest.raises(RuntimeError, match="incorrect user name or password"):
         VMWare().launch_vnc_server(1234)
     assert slept == []
@@ -181,8 +182,9 @@ def test_launch_vnc_server_raises_the_last_error(monkeypatch):
     def get_url(_self):
         raise RuntimeError("boom\n")
 
+    slept = []
     monkeypatch.setattr(VMWare, "get_vmware_wss_url", get_url)
-    monkeypatch.setattr(vmware_module.time, "sleep", lambda _delay: None)
+    monkeypatch.setattr(vmware_module, "time", types.SimpleNamespace(sleep=slept.append))
     runtime_vars.set_var("VMWARE_VNC_OVER_WS_REQUEST_ATTEMPTS", 0)
     runtime_vars.set_var("VMWARE_VNC_OVER_WS_REQUEST_DELAY", 0)
     with pytest.raises(RuntimeError, match=r"^boom$"):
