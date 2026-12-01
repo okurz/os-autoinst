@@ -124,10 +124,13 @@ def test_ustreamer_startup_failures(tmp_path, monkeypatch):
 
     spare = directory / harness.SPARE_SINK_NAME
     spare.write_bytes(b"")
-    spare.chmod(0o000)
+
+    def fail_open(_handle):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(harness.video_frames, "UstreamerSink", fail_open)
     with pytest.raises(RuntimeError, match="Failed to open ustreamer memsink"):
         console.connect_remote_video("ustreamer:///dev/video9")
-    spare.chmod(0o600)
     console.disable_video()
 
 
