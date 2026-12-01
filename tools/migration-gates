@@ -336,7 +336,13 @@ package_gates() {
         s5)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/03-testapi.t t/08-autotest.t t/17-basetest.t t/05-distribution.t t/30-mmapi.t" || return 1
+            perl_tests "t/03-testapi.t t/08-autotest.t t/17-basetest.t t/05-distribution.t t/30-mmapi.t t/01-test_needle.t" || return 1
+            pytest_gates t/85-mmapi.py t/86-lockapi.py t/87-needle.py t/88-basetest.py \
+                t/89-distribution.py t/90a-testapi-vars.py t/90b-testapi-input.py \
+                t/90c-testapi-screen.py t/90d-testapi-mouse.py t/90e-testapi-upload.py \
+                t/90f-testapi-vm.py t/90g-testapi-misc.py t/91-autotest.py \
+                t/92-perl-host.py t/93-lua-host.py t/94-native-import.py || return 1
+            full_stack || return 1
             python_coverage t
             ;;
         s6)
