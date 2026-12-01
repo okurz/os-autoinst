@@ -23,6 +23,19 @@ use tinycv;
 
 my $data_dir = dirname(__FILE__) . '/data/';
 
+sub _read_input_commands ($expected) {
+    my @lines;
+    for (1 .. 100) {
+        if (open my $fh, '<', 'input-commands') {
+            @lines = <$fh>;
+            close $fh;
+            return @lines if @lines >= $expected;
+        }
+        select undef, undef, undef, 0.01;
+    }
+    return @lines;
+}
+
 my $mock_console = Test::MockModule->new('consoles::video_stream');
 my %v4l2_ctl_results = ();
 my @v4l2_ctl_calls;
@@ -382,7 +395,7 @@ subtest 'v4l2 resolution' => sub {
 };
 
 subtest 'input events' => sub {
-    my ($cmds_fh, @cmds);
+    my @cmds;
     my $console = consoles::video_stream->new(undef, {
             url => 'udp://@:5004',
             input_cmd => "socat -lf /dev/null STDIO 'EXEC:yes ok!!CREATE:input-commands'",
@@ -401,8 +414,7 @@ subtest 'input events' => sub {
     $console->mouse_hide({});
 
     $console->disable;
-    ok open($cmds_fh, '<', 'input-commands'), 'open input-commands';
-    @cmds = <$cmds_fh>;
+    @cmds = _read_input_commands(10);
     is_deeply \@cmds, [
         "mouse_move 320 420\n",
         "mouse_move 325 420\n",
@@ -421,8 +433,7 @@ subtest 'input events' => sub {
     $console->send_key({key => 'ctrl-x'});
     $console->type_string({text => "some test\n"});
     $console->disable;
-    ok open($cmds_fh, '<', 'input-commands'), 'open input-commands';
-    @cmds = <$cmds_fh>;
+    @cmds = _read_input_commands(12);
     is_deeply \@cmds, [
         "a\n",
         "ctrl-x\n",
