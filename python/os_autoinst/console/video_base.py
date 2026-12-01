@@ -83,8 +83,7 @@ class VideoBaseConsole(Console):
                 continue
             mapped_letter = CHARMAP.get(letter, letter)
             self.send_key_event(mapped_letter, seconds_per_keypress * 0.5)
-            if self.backend is not None and hasattr(self.backend, "run_capture_loop"):
-                self.backend.run_capture_loop(seconds_per_keypress * 0.5)
+            self.backend.run_capture_loop(seconds_per_keypress * 0.5)
         return {}
 
     def send_key(self, args: dict[str, object] | None = None) -> dict[str, object]:
@@ -92,8 +91,7 @@ class VideoBaseConsole(Console):
         args_dict = args or {}
         delay = 1.0 / self._typing_limit()
         self.send_key_event(str(args_dict.get("key", "")), delay)
-        if self.backend is not None and hasattr(self.backend, "run_capture_loop"):
-            self.backend.run_capture_loop(0.2)
+        self.backend.run_capture_loop(0.2)
         return {}
 
     def mouse_move_to(self, x: int, y: int) -> None:
@@ -122,7 +120,7 @@ class VideoBaseConsole(Console):
     def _mouse_move(self, x: int | None, y: int | None) -> None:
         """Move mouse with duplicate position wiggling."""
         if x is None or y is None:
-            message = "need parameter $x and $y"
+            message = "need parameters x and y"
             raise ValueError(message)
 
         if self.mouse.get("x") == x and self.mouse.get("y") == y:
