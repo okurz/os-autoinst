@@ -8,13 +8,13 @@
 
 import os
 import runpy
-import socket
 from pathlib import Path
 
 import pytest
 from os_autoinst import autotest, basetest, log, state, vars
 from os_autoinst.isotovideo import cli, llm_analysis, utils
 from os_autoinst.isotovideo import runner as runner_module
+from port_helpers import free_port
 
 
 @pytest.fixture(autouse=True)
@@ -88,20 +88,6 @@ def _python_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _python_registry(*_args: object, **_kwargs: object) -> dict[str, str]:
     return {"ISOTOVIDEO": "python", "AUTOTEST": "python", "BACKEND": "python"}
-
-
-def _free_port() -> int:
-    for _ in range(100):
-        with socket.socket() as sock:
-            sock.bind(("", 0))
-            port = sock.getsockname()[1]
-        with socket.socket() as neighbour:
-            try:
-                neighbour.bind(("", port + 1))
-            except OSError:
-                continue
-        return port
-    raise RuntimeError("no free port pair")
 
 
 def test_handle_shutdown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -384,7 +370,7 @@ def test_main_ignores_launch_dir_vars(tmp_path: Path, monkeypatch: pytest.Monkey
         f"casedir={casedir}",
         "backend=null",
         "schedule=tests/noop",
-        f"qemuport={_free_port()}",
+        f"qemuport={free_port()}",
     ]
     assert cli.main(args) == 0
     assert vars.get_var("TESTS") is None
@@ -415,7 +401,7 @@ def test_cli_real_legacy_handoff_relative_workdir(
 
 def test_cli_python_stack_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     casedir = Path(__file__).resolve().parents[1] / "t" / "data" / "tests"
-    port = _free_port()
+    port = free_port()
     _python_env(monkeypatch)
     monkeypatch.delenv("RUN_VNCVIEWER", raising=False)
     monkeypatch.setenv("RUN_DEBUGVIEWER", "1")
