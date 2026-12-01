@@ -14,6 +14,7 @@ import pytest
 from os_autoinst import autotest, basetest, lua_host, perl_host, testapi_input, testapi_vars, vars
 from os_autoinst.backend.base import Backend
 from os_autoinst.backend.consoles import ConsoleBackend
+from os_autoinst.backend.errors import LegacyConsoleError, UnknownCommandError
 
 
 class FakeNeedle:
@@ -69,12 +70,32 @@ def test_backend_assert_screen_helpers(monkeypatch, tmp_path):
     assert needles[0].unregistered is True
 
 
+def test_backend_handle_command_dispatch(monkeypatch, tmp_path):
+    monkeypatch.setattr("os_autoinst.needle.init", lambda: None)
+    monkeypatch.setattr("os_autoinst.needle.tags_search", lambda _tag: [])
+    backend = Backend({"CASEDIR": str(tmp_path)})
+    reply = backend.handle_command({"cmd": "set_tags_to_assert", "arguments": {"mustmatch": "tag", "timeout": 1}})
+    assert reply == {"tags": ["tag"]}
+    backend.assert_screen_deadline = 10**12
+    monkeypatch.setattr(backend, "_search_assert_screen_needles", lambda: None)
+    assert backend.handle_command({"cmd": "check_asserted_screen", "arguments": {}}) is None
+    with pytest.raises(UnknownCommandError):
+        backend.handle_command({"cmd": "no_such_command", "arguments": {}})
+
+
 def test_backend_console_selection_error():
     class Failing(ConsoleBackend):
         def _activate_console(self, _name):
             raise RuntimeError("console exploded")
 
     assert Failing().select_console({"testapi_console": "x"}) == {"error": "console exploded"}
+
+    class LegacyFailing(ConsoleBackend):
+        def _activate_console(self, _name):
+            raise LegacyConsoleError("legacy console died")
+
+    with pytest.raises(LegacyConsoleError, match="legacy console died"):
+        LegacyFailing().select_console({"testapi_console": "x"})
 
 
 def test_basetest_records_serial_result(monkeypatch):
