@@ -154,11 +154,11 @@ def run_daemon(port: int, isotovideo: int | socket.socket, status_fh: IO[str] | 
     except OSError as err:
         _report_status(status_fh, f"error: {err}")
         raise
-    _report_status(status_fh, f"ok {server.server_address[1]}")
     stop_event = threading.Event()
+    previous = _install_stop_handler(stop_event)
+    _report_status(status_fh, f"ok {server.server_address[1]}")
     watcher = threading.Thread(target=watch_isotovideo, args=(app, isotovideo, stop_event), daemon=True)
     watcher.start()
-    previous = _install_stop_handler(stop_event)
     try:
         while not stop_event.is_set():
             server.handle_request()
