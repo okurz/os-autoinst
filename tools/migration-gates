@@ -342,8 +342,8 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/27-consoles-vnc.t t/27-consoles-vnc_base.t t/27-consoles-local_xvnc.t t/45-vnctest.t" || return 1
-            python_coverage_for "python/os_autoinst/console/vnc_base.py,python/os_autoinst/console/local_xvnc.py,python/os_autoinst/console/vnc.py" \
-                t/104-vnc-base.py t/105-local-xvnc.py t/106-vnc.py
+            python_coverage_for "python/os_autoinst/console/local_xvnc.py,python/os_autoinst/console/vnc.py,python/os_autoinst/console/vnc_base.py,python/os_autoinst/console/vnc_constants.py,python/os_autoinst/console/vnc_des.py,python/os_autoinst/console/vnc_errors.py,python/os_autoinst/console/vnc_framebuffer.py,python/os_autoinst/console/vnc_input.py,python/os_autoinst/console/vnc_native.py,python/os_autoinst/console/vnc_socket.py" \
+                t/104-vnc-base.py t/105-local-xvnc.py t/106-vnc.py t/106a-vnc-framebuffer.py t/106b-vnc-input.py
             ;;
         s4-virtio-terminal)
             style_gates || return 1
