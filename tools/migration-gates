@@ -341,7 +341,14 @@ package_gates() {
             perl_tests "t/27-consoles-s3270.t" || return 1
             python_coverage_for "python/os_autoinst/console/s3270.py" t/108-s3270-console.py
             ;;
-        s4-ssh) style_gates && compile_gate && perl_tests "t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-sshIucvconn.t t/27-consoles-sshX3270.t t/27-consoles-sshXtermIPMI.t t/27-consoles-sshXtermVt.t t/27-consoles-ssh_virtsh_sut.t t/31-sshSerial.t" ;;
+        s4-ssh)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-sshIucvconn.t t/27-consoles-sshX3270.t t/27-consoles-sshXtermIPMI.t t/27-consoles-sshXtermVt.t t/27-consoles-ssh_virtsh_sut.t t/31-sshSerial.t" || return 1
+            python_coverage_for "python/os_autoinst/console/network_console.py,python/os_autoinst/console/ssh_serial.py,python/os_autoinst/console/ssh_xterm_vt.py,python/os_autoinst/console/ssh_xterm_ipmi.py,python/os_autoinst/console/ssh_iucvconn.py,python/os_autoinst/console/ssh_x3270.py,python/os_autoinst/console/tty_console.py" \
+                t/108-ssh-serial.py t/109-ssh-xterm-vt.py t/110-ssh-xterm-ipmi.py \
+                t/111-ssh-iucvconn.py t/112-ssh-x3270.py t/113-tty-console.py t/114-network-console.py
+            ;;
         s4-video-stream)
             style_gates || return 1
             compile_gate || return 1
