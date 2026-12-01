@@ -188,3 +188,13 @@ def test_autotest_child_main_empty_socket(monkeypatch):
     monkeypatch.setenv("OS_AUTOINST_AUTOTEST_FD", str(child.fileno()))
     parent.close()
     assert autotest._child_main() == 0
+
+
+def test_close_perl_host_handles_a_missing_host(monkeypatch):
+    host = MagicMock()
+    monkeypatch.setattr(autotest, "_perl_host", host)
+    autotest.close_perl_host()
+    host.close.assert_called_once()
+    assert autotest._perl_host is None
+    autotest.close_perl_host()
+    assert autotest._perl_host is None
