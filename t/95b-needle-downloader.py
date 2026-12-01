@@ -161,7 +161,7 @@ def test_download_missing_needles(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert len(calls) == 4
 
     monkeypatch.setattr(
-        needle_downloader.subprocess, "run", lambda command, _shell, check: subprocess.CompletedProcess(command, 32)
+        needle_downloader.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(command, 32)
     )
     vars.set_var("SYNC_ASSETS_HOOK", "hook")
     downloader = needle_downloader.NeedleDownloader()
@@ -169,7 +169,7 @@ def test_download_missing_needles(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert downloader.files_to_download == []
 
     monkeypatch.setattr(
-        needle_downloader.subprocess, "run", lambda command, _shell, check: subprocess.CompletedProcess(command, 0)
+        needle_downloader.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(command, 0)
     )
     downloader = needle_downloader.NeedleDownloader()
     downloader.download_missing_needles(NEEDLES)
