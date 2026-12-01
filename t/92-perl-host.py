@@ -3,6 +3,7 @@
 # ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
 
 import json
+import socket
 import textwrap
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -60,6 +61,19 @@ def test_autotest_forwarder_routes_loadtest() -> None:
 def test_include_paths_contains_the_checkout_root(tmp_path: Path) -> None:
     paths = perl_host.PerlHost()._include_paths(str(tmp_path))
     assert str(Path(perl_host.__file__).resolve().parents[2]) in paths
+
+
+def test_request_reports_a_dead_host() -> None:
+    host = perl_host.PerlHost()
+    parent, child = socket.socketpair()
+    host.sock = parent
+    child.close()
+    try:
+        response = host.request({"cmd": "ping"})
+        assert response["status"] == "error"
+        assert "disconnect" in response["message"]
+    finally:
+        parent.close()
 
 
 def test_run_module_requires_the_lazy_test_module(tmp_path: Path) -> None:

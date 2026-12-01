@@ -565,7 +565,3 @@ def start_process() -> tuple[AutotestProcess, socket.socket]:
     )
     child.close()
     return AutotestProcess(process), parent
-
-
-if __name__ == "__main__":
-    sys.exit(_child_main())
