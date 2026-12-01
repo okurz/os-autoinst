@@ -9,8 +9,11 @@ import re
 from typing import TYPE_CHECKING
 
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
+from os_autoinst.console.local_xvnc import LocalXvnc
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
+from os_autoinst.console.vnc import VNC
+from os_autoinst.console.vnc_base import VncBase
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
@@ -33,6 +36,14 @@ _CLASSES: dict[str, type[Console]] = {
     "consoles::sshVirtshSUT": SshVirtshSUT,
     "ssh-virtsh": SshVirtsh,
     "ssh-virtsh-serial": SshVirtshSUT,
+    "consoles::vnc_base": VncBase,
+    "vnc_base": VncBase,
+    "vnc-base": VncBase,
+    "consoles::localXvnc": LocalXvnc,
+    "localXvnc": LocalXvnc,
+    "local-Xvnc": LocalXvnc,
+    "consoles::VNC": VNC,
+    "VNC": VNC,
 }
 
 
