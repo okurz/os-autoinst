@@ -8,7 +8,7 @@ import types
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import autotest, lua_host, perl_host, testapi_input, testapi_vars, vars
+from os_autoinst import autotest, distribution, lua_host, perl_host, testapi_console, testapi_input, testapi_vars, vars
 
 
 def test_lua_host_perl_helpers(monkeypatch, tmp_path):
@@ -54,6 +54,21 @@ def test_testapi_input_and_vars(monkeypatch):
     vars.set_var("QEMU_HOST_IP", "")
     assert testapi_vars.host_ip() == "10.0.2.2"
     assert "?a=1" in testapi_vars.autoinst_url("p", {"a": 1})
+
+
+def test_select_console_sends_the_distribution_console_config(monkeypatch):
+    distri = distribution.Distribution()
+    distri.add_console("root-console", "tty-console", {"tty": 3})
+    sent = []
+    monkeypatch.setattr(autotest, "get_distri", lambda: distri)
+    monkeypatch.setattr(autotest, "query_isotovideo", lambda cmd, args: sent.append((cmd, args)))
+    testapi_console.select_console("root-console")
+    assert sent == [
+        (
+            "backend_select_console",
+            {"testapi_console": "root-console", "console_class": "tty-console", "console_args": {"tty": 3}},
+        )
+    ]
 
 
 def _plain_object():

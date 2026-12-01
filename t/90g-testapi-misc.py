@@ -21,8 +21,8 @@ def test_consoles(monkeypatch: pytest.MonkeyPatch) -> None:
     testapi.select_console("sut")
     assert testapi.current_console() == "sut"
     assert testapi.console() is None
-    with pytest.raises(RuntimeError, match=r"Can't locate consoles/ttyConsole\.pm"):
-        autotest.get_distri().add_console("sut", "tty-console")
+    console = autotest.get_distri().add_console("sut", "tty-console")
+    assert autotest.get_distri().get_console("sut") is console
     testapi.reset_consoles()
 
     monkeypatch.setattr(autotest, "query_isotovideo", lambda *args, **kwargs: {"error": "no such console"})

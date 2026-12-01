@@ -11,6 +11,7 @@ from os_autoinst import autotest
 from os_autoinst.backend.base import Backend
 from os_autoinst.backend.consoles import ConsoleBackend
 from os_autoinst.backend.errors import LegacyConsoleError, UnknownCommandError
+from os_autoinst.console.registry import ConsoleRegistry
 
 
 class FakeNeedle:
@@ -77,6 +78,34 @@ def test_backend_handle_command_dispatch(monkeypatch, tmp_path):
     assert backend.handle_command({"cmd": "check_asserted_screen", "arguments": {}}) is None
     with pytest.raises(UnknownCommandError):
         backend.handle_command({"cmd": "no_such_command", "arguments": {}})
+
+
+def test_backend_select_registers_distribution_console():
+    class StubConsole:
+        def __init__(self, name, args, **_kwargs):
+            self.name = name
+            self.args = args
+
+    registry = ConsoleRegistry(
+        {}, classes={"tty-console": StubConsole}, env={"OS_AUTOINST_IMPL_CONSOLE_ROOT_CONSOLE": "python"}
+    )
+    backend = ConsoleBackend()
+    backend.console_registry = registry
+
+    def activate(name):
+        console = registry.console(name)
+        assert isinstance(console, StubConsole)
+        assert console.args == {"tty": 3}
+        return {"activated": name}
+
+    backend._activate_console = activate
+    result = backend.select_console({
+        "testapi_console": "root-console",
+        "console_class": "tty-console",
+        "console_args": {"tty": 3},
+    })
+    assert result == {"activated": "root-console"}
+    assert registry.names() == ["root-console"]
 
 
 def test_backend_console_selection_error():

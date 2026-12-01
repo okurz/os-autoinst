@@ -3,7 +3,6 @@
 # ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 from os_autoinst import autotest, distribution, testapi, vars
@@ -23,8 +22,9 @@ def test_distribution_consoles() -> None:
     d.activate_console("sut")
     d.console_selected("sut")
 
-    with pytest.raises(RuntimeError, match=r"Can't locate consoles/ttyConsole\.pm"):
-        d.add_console("root-console", "tty-console")
+    console = d.add_console("root-console", "tty-console", {"tty": 3})
+    assert d.get_console("root-console") is console
+    assert d.console_configs["root-console"] == {"console_class": "tty-console", "console_args": {"tty": 3}}
 
     with pytest.raises(RuntimeError, match=r"Can't locate consoles/nonexistent-class\.pm"):
         d.add_console("custom-console", "nonexistent-class")
@@ -96,12 +96,10 @@ def test_typing_error_and_markers(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_distribution_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     d = distribution.Distribution()
 
-    # add_console with mock importlib
-    mock_mod = MagicMock()
-    mock_cls = MagicMock(return_value="inst")
-    mock_mod.ttyConsole = mock_cls
-    monkeypatch.setattr(distribution.importlib, "import_module", lambda name: mock_mod)
-    assert d.add_console("test_c", "tty-console") == "inst"
+    # add_console resolves the Python console class from the registry
+    console = d.add_console("test_c", "tty-console")
+    assert d.get_console("test_c") is console
+    assert d.console_configs["test_c"] == {"console_class": "tty-console", "console_args": {}}
 
     # become_root with level 1
     d._serial_marker_level["sut"] = 1
