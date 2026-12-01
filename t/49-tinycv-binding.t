@@ -140,6 +140,11 @@ subtest 'VNC colour map and raw data mappers' => sub {
     $image->map_raw_data_uyvy(pack 'C*', 128, 100, 128, 200, (0) x 28);
     isnt "@{[$image->get_pixel(0, 0)]}", "@{[$image->get_pixel(1, 0)]}", 'UYVY maps neighbouring pixels differently';
 
+    stderr_like {
+        throws_ok { $image->map_raw_data_zrle(0, 0, 2, 2, $info, (pack 'C', 1), 1) }
+        qr/map_raw_data_zrle: truncated ZRLE stream/, 'a truncated ZRLE stream is rejected instead of aborting';
+    }
+    qr/panicked/, 'the decoder panic is contained and reported';
     my $zrle = pack 'C*', 1, 1, 2, 3;
     is $image->map_raw_data_zrle(0, 0, 2, 2, $info, $zrle, length $zrle), 4, 'ZRLE reports the bytes it used';
     is_deeply [$image->get_pixel(1, 1)], [1, 2, 3], 'ZRLE solid tile written';
@@ -148,6 +153,9 @@ subtest 'VNC colour map and raw data mappers' => sub {
     qr/map_raw_data: data is shorter than 4x4 pixels/, 'a short raw buffer is rejected instead of over-read';
     throws_ok { $image->fill_pixel('', $info, 0, 0, 1, 1) } qr/fill_pixel: data is shorter than one pixel/,
       'a short pixel buffer is rejected';
+    throws_ok { $image->fill_pixel((pack 'C4', 0, 0, 0, 0), $info, 0, 0, -5, 1) }
+    qr/fill_pixel: rectangle 0,0 -5x1 is outside the image/,
+      'a negative rectangle is rejected instead of aborting';
     throws_ok { $image->map_raw_data_rgb555('xx') } qr/map_raw_data_rgb555: data is shorter/,
       'a short RGB555 buffer is rejected';
     throws_ok { $image->map_raw_data_uyvy('xx') } qr/map_raw_data_uyvy: data is shorter/,

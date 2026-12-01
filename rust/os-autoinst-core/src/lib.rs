@@ -340,10 +340,20 @@ pub unsafe extern "C" fn image_fill_pixel(
     if data_len < (*info).bytes_per_pixel() as usize {
         return -1;
     }
-    if x < 0 || y < 0 || y + height > target.height as c_long || x + width > target.width as c_long
-    {
-        eprintln!("ERROR - fill_pixel: out of range");
-        return 0;
+    let inside = x
+        .checked_add(width)
+        .zip(y.checked_add(height))
+        .map(|(right, bottom)| {
+            (x >= 0)
+                & (y >= 0)
+                & (width >= 0)
+                & (height >= 0)
+                & (right <= target.width as c_long)
+                & (bottom <= target.height as c_long)
+        })
+        .unwrap_or(false);
+    if !inside {
+        return -2;
     }
     let bytes = std::slice::from_raw_parts(data, (*info).bytes_per_pixel() as usize);
     vnc::fill_pixel(
@@ -445,7 +455,11 @@ pub unsafe extern "C" fn image_map_raw_data_zrle(
     len: size_t,
 ) -> c_long {
     let bytes = std::slice::from_raw_parts(data, len);
-    vnc::map_raw_data_zrle(&mut *image, x, y, w, h, &*info, bytes)
+    let target = &mut *image;
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        vnc::map_raw_data_zrle(target, x, y, w, h, &*info, bytes)
+    }));
+    decoded.unwrap_or(-1)
 }
 
 #[export_name = "tinycv_image_map_raw_data_ast2100"]
@@ -1107,6 +1121,28 @@ mod abi_tests {
             );
             assert_eq!(
                 image_fill_pixel(image, short.as_ptr(), 0, info, 0, 0, 1, 1),
+                -1
+            );
+            let pixel = [0u8; 4];
+            assert_eq!(
+                image_fill_pixel(image, pixel.as_ptr(), 4, info, 0, 0, -5, 1),
+                -2
+            );
+            assert_eq!(
+                image_fill_pixel(image, pixel.as_ptr(), 4, info, 4, 0, 1, 1),
+                -2
+            );
+            assert_eq!(
+                image_fill_pixel(image, pixel.as_ptr(), 4, info, 0, 3, 1, 4),
+                -2
+            );
+            assert_eq!(
+                image_fill_pixel(image, pixel.as_ptr(), 4, info, 0, 0, 2, 2),
+                0
+            );
+            let mut truncated = vec![1u8];
+            assert_eq!(
+                image_map_raw_data_zrle(image, 0, 0, 2, 2, info, truncated.as_mut_ptr(), 1),
                 -1
             );
             assert_eq!(image_map_raw_data_rgb555(image, short.as_ptr(), 0), -1);

@@ -1200,20 +1200,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_library_skips_and_consumes_the_digest() {
-        crate::golden::install(vec![vec![
-            "image_raw_pixels".to_string(),
-            "1".to_string(),
-            "1".to_string(),
-            "1x1:0:00".to_string(),
-        ]]);
-        compare_or_skip(
-            "image_read",
-            "t/data/frame1.jpeg",
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            false,
-        );
-        assert_eq!(crate::golden::consumed(), 1);
+    fn a_missing_library_skips_and_consumes_the_real_jpeg_entries() {
+        let lines = crate::golden::manifest_lines();
+        crate::golden::install(lines[lines.len() - 3..].to_vec());
+        assert_eq!(run_jpeg_case(false), 0);
+        crate::golden::verify_consumed();
     }
 }

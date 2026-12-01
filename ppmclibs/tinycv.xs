@@ -191,6 +191,8 @@ long
 map_raw_data_zrle(tinycv::Image self, long x, long y, long w, long h, tinycv::VNCInfo info, unsigned char *data, size_t len)
   CODE:
     RETVAL = tinycv_image_map_raw_data_zrle(self, x, y, w, h, info, data, len);
+    if (RETVAL < 0)
+        croak("map_raw_data_zrle: truncated ZRLE stream");
 
   OUTPUT:
     RETVAL
@@ -200,8 +202,11 @@ fill_pixel(tinycv::Image self, SV *data, tinycv::VNCInfo info, long x, long y, l
   CODE:
     STRLEN len;
     unsigned char *buf = (unsigned char *)SvPVbyte(data, len);
-    if (tinycv_image_fill_pixel(self, buf, len, info, x, y, w, h) < 0)
+    int status = tinycv_image_fill_pixel(self, buf, len, info, x, y, w, h);
+    if (status == -1)
         croak("fill_pixel: data is shorter than one pixel");
+    if (status < 0)
+        croak("fill_pixel: rectangle %ld,%ld %ldx%ld is outside the image", x, y, w, h);
 
 void
 map_raw_data_uyvy(tinycv::Image self, SV *data)

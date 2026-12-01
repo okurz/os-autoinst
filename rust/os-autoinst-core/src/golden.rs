@@ -98,8 +98,8 @@ pub fn install(lines: Vec<Vec<String>>) {
 }
 
 #[cfg(test)]
-pub fn consumed() -> usize {
-    MANIFEST.with(|slot| slot.borrow().as_ref().map_or(0, |manifest| manifest.cursor))
+pub fn manifest_lines() -> Vec<Vec<String>> {
+    parse().lines
 }
 
 fn number<T: std::str::FromStr>(tokens: &[String], index: usize) -> T
