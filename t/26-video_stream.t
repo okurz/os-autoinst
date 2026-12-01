@@ -27,12 +27,11 @@ my $data_dir = dirname(__FILE__) . '/data/';
 sub _read_input_commands ($expected) {
     my @lines;
     for (1 .. 100) {
-        if (open my $fh, '<', 'input-commands') {
-            @lines = <$fh>;
-            close $fh;
-            return @lines if @lines >= $expected;
-        }
+        open my $fh, '<', 'input-commands' or die "open input-commands: $!";
+        @lines = <$fh>;
+        close $fh;
         Time::HiRes::usleep(10_000);
+        last if @lines >= $expected;
     }
     return @lines;
 }
