@@ -254,9 +254,16 @@ class Runner:
                 runtime_vars.set_var(key, match.group(2))
                 log.diag(f"Setting forced test parameter {key} -> {match.group(2)}")
 
-    def init(self, args: list[str] | None = None) -> None:
+    def init(self, args: list[str] | None = None, registry: dict[str, str] | None = None) -> None:
         """Initialize variables, prepare the job and spawn autotest then the backend."""
         self._init_bmwqemu(args or [])
+        if registry is not None:
+            for component, value in sorted(registry.items()):
+                variable = f"OS_AUTOINST_IMPL_{component}"
+                runtime_vars.set_var(variable, value)
+                log.diag(f"Component registry: {variable}={value}")
+        if runtime_vars.get_var("CASEDIR"):
+            autotest.ensure_perl_host()
         self.prepare()
         self.start_autotest()
         self.create_backend()
