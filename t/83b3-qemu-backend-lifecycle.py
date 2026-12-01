@@ -12,6 +12,12 @@ from os_autoinst.backend.qemu import (
 from os_autoinst.console.registry import ConsoleRegistry
 from qemu_backend_helpers import DummyConsole, FakeQmp, option_values
 
+
+@pytest.fixture(autouse=True)
+def _isolated_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+
 # Runs the real `backend::qemu->start_qemu` with the same variable fixture and mocks the
 # process, QMP, storage and console side effects, then prints the Perl builder's command
 # line NUL-separated for a token-exact comparison.
