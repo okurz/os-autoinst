@@ -9,8 +9,13 @@ import re
 from typing import TYPE_CHECKING
 
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
+from os_autoinst.console.ipmi_sol import IpmiSol
+from os_autoinst.console.local_xvnc import LocalXvnc
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
+from os_autoinst.console.virtio_terminal import VirtioTerminal
+from os_autoinst.console.vnc import VNC
+from os_autoinst.console.vnc_base import VncBase
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
@@ -25,6 +30,14 @@ _SVIRT_CONSOLE_CLASSES = {
     "ssh-virtsh",
     "ssh-virtsh-serial",
 }
+_IPMI_CONSOLE_CLASSES = {
+    "consoles::ipmiSol",
+    "ipmi-sol",
+}
+_PYTHON_CONSOLE_CLASSES = {
+    "svirt": _SVIRT_CONSOLE_CLASSES,
+    "ipmi": _IPMI_CONSOLE_CLASSES,
+}
 
 _CLASSES: dict[str, type[Console]] = {
     "consoles::serial_screen": SerialScreen,
@@ -33,6 +46,18 @@ _CLASSES: dict[str, type[Console]] = {
     "consoles::sshVirtshSUT": SshVirtshSUT,
     "ssh-virtsh": SshVirtsh,
     "ssh-virtsh-serial": SshVirtshSUT,
+    "consoles::vnc_base": VncBase,
+    "vnc_base": VncBase,
+    "vnc-base": VncBase,
+    "consoles::localXvnc": LocalXvnc,
+    "localXvnc": LocalXvnc,
+    "local-Xvnc": LocalXvnc,
+    "consoles::VNC": VNC,
+    "VNC": VNC,
+    "consoles::ipmiSol": IpmiSol,
+    "ipmi-sol": IpmiSol,
+    "consoles::virtio_terminal": VirtioTerminal,
+    "virtio_terminal": VirtioTerminal,
 }
 
 
@@ -78,7 +103,7 @@ class ConsoleRegistry:
         backend = str(self._variables.get("BACKEND", "")).lower()
         if backend_impl == "python":
             class_name = self._config.get(name, {}).get("class", "")
-            if backend == "svirt" and class_name in _SVIRT_CONSOLE_CLASSES:
+            if class_name in _PYTHON_CONSOLE_CLASSES.get(backend, set()):
                 return "python"
         return "legacy"
 
@@ -88,10 +113,17 @@ class ConsoleRegistry:
         for console in self._instances.values():
             console.backend = backend
 
-    def add_console(self, name: str, args: dict[str, object], class_name: str = "consoles::console") -> None:
+    def add_console(
+        self,
+        name: str,
+        args: dict[str, object],
+        class_name: str = "consoles::console",
+        *,
+        persistent: bool = False,
+    ) -> None:
         """Add or replace a console configuration entry."""
         self._instances.pop(name, None)
-        self._config[name] = {"class": class_name, "args": args}
+        self._config[name] = {"class": class_name, "args": args, "persistent": persistent}
 
     def persistent(self, name: str) -> bool:
         """Return whether a console survives reset."""
@@ -107,10 +139,6 @@ class ConsoleRegistry:
         if self.implementation(name) != "python":
             raise LegacyConsoleError(ERR_LEGACY.format(name=name))
         class_name = self._config[name].get("class", "")
-        if class_name in {"vnc-base", "consoles::vnc_base"} and class_name not in self._classes:
-            from os_autoinst.console.vnc import VncConsole  # ruff: ignore[import-outside-top-level]
-
-            self._classes[class_name] = VncConsole
         console_class = self._classes.get(class_name)
         if console_class is None:
             raise BackendError(ERR_UNKNOWN_CLASS.format(class_name=class_name, name=name))
