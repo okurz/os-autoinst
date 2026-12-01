@@ -153,8 +153,11 @@ subtest 'VNC colour map and raw data mappers' => sub {
     throws_ok { $image->map_raw_data_uyvy('xx') } qr/map_raw_data_uyvy: data is shorter/,
       'a short UYVY buffer is rejected';
     throws_ok { $image->map_raw_data((pack 'C4', 0, 0, 0, 0), 0, 0, 65_536, 65_536, $info) }
-    qr/map_raw_data: data is shorter than 65536x65536 pixels/,
-      'a geometry whose byte count overflows is rejected instead of crashing';
+    qr/map_raw_data: rectangle 0,0 65536x65536 is outside the image/,
+      'a geometry whose byte count would overflow is rejected instead of crashing';
+    throws_ok { $image->map_raw_data(("\0" x 64), 3, 3, 4, 4, $info) }
+    qr/map_raw_data: rectangle 3,3 4x4 is outside the image/,
+      'a rectangle outside the image is rejected instead of aborting';
 
     my $ast2100 = pack 'C*', 0, 0, 0, 0;
     stderr_like {

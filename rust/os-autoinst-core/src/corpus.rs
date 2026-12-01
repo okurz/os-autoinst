@@ -250,19 +250,38 @@ fn drop_vnc_pair(legacy: *mut LegacyVncInfo, rust: *mut VncInfo) {
 }
 
 /// The JPEG golden digest is a libjpeg-turbo value; without the library the
-/// case is skipped with a reason instead of failing on a different decoder.
-pub fn run_jpeg_case(library_available: bool) {
-    if !library_available {
-        eprintln!("SKIP image_read t/data/frame1.jpeg: libturbojpeg is not available, the golden digest is a libjpeg-turbo value");
-        return;
-    }
+/// comparison is skipped with a reason, but the manifest entries are still
+/// consumed so the corpus bookkeeping stays exact.
+pub fn run_jpeg_case(library_available: bool) -> usize {
     let jpeg_path = CString::new(repo_path("t/data/frame1.jpeg")).unwrap();
     unsafe {
         let golden = legacy_image_read(jpeg_path.as_ptr());
         let rust = crate::image_read(jpeg_path.as_ptr());
-        compare_image("image_read", "t/data/frame1.jpeg", golden, rust);
+        compare_or_skip(
+            "image_read",
+            "t/data/frame1.jpeg",
+            golden,
+            rust,
+            library_available,
+        );
         legacy_image_destroy(golden);
         crate::image_destroy(rust);
+    }
+    usize::from(library_available)
+}
+
+fn compare_or_skip(
+    function: &str,
+    input: &str,
+    golden: *mut LegacyImage,
+    rust: *mut Image,
+    enabled: bool,
+) {
+    if enabled {
+        unsafe { compare_image(function, input, golden, rust) };
+    } else {
+        let _ = unsafe { legacy_raster(golden) };
+        eprintln!("SKIP {function} {input}: libturbojpeg is not available, the golden digest is a libjpeg-turbo value");
     }
 }
 
@@ -1170,8 +1189,7 @@ pub fn run_differential_corpus() {
         drop_pair(legacy_target, rust_target);
     }
 
-    checks += 1;
-    run_jpeg_case(crate::jpeg::library().is_some());
+    checks += run_jpeg_case(crate::jpeg::library().is_some());
 
     crate::golden::verify_consumed();
     println!("ALL {checks} DIFFERENTIAL CHECKS PASSED!");
@@ -1182,7 +1200,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_jpeg_case_skips_loudly_without_the_library() {
-        run_jpeg_case(false);
+    fn a_missing_library_skips_and_consumes_the_digest() {
+        crate::golden::install(vec![vec![
+            "image_raw_pixels".to_string(),
+            "1".to_string(),
+            "1".to_string(),
+            "1x1:0:00".to_string(),
+        ]]);
+        compare_or_skip(
+            "image_read",
+            "t/data/frame1.jpeg",
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            false,
+        );
+        assert_eq!(crate::golden::consumed(), 1);
     }
 }

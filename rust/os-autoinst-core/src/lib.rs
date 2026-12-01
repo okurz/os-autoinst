@@ -375,6 +375,16 @@ pub unsafe extern "C" fn image_map_raw_data(
     let Some(needed) = needed else {
         return -1;
     };
+    let Some(right) = x.checked_add(width) else {
+        return -2;
+    };
+    let Some(bottom) = y.checked_add(height) else {
+        return -2;
+    };
+    let target = &mut *image;
+    if right as usize > target.width || bottom as usize > target.height {
+        return -2;
+    }
     if data_len < needed {
         return -1;
     }
@@ -1063,7 +1073,7 @@ mod abi_tests {
                     65_536,
                     info
                 ),
-                -1
+                -2
             );
             assert_eq!(
                 image_map_raw_data(
@@ -1077,6 +1087,23 @@ mod abi_tests {
                     info
                 ),
                 -1
+            );
+            let full = [0u8; 64];
+            assert_eq!(
+                image_map_raw_data(image, full.as_ptr(), full.len(), 3, 3, 4, 4, info),
+                -2
+            );
+            assert_eq!(
+                image_map_raw_data(image, full.as_ptr(), full.len(), c_uint::MAX, 0, 1, 1, info),
+                -2
+            );
+            assert_eq!(
+                image_map_raw_data(image, full.as_ptr(), full.len(), 0, c_uint::MAX, 1, 1, info),
+                -2
+            );
+            assert_eq!(
+                image_map_raw_data(image, full.as_ptr(), full.len(), 0, 3, 1, 4, info),
+                -2
             );
             assert_eq!(
                 image_fill_pixel(image, short.as_ptr(), 0, info, 0, 0, 1, 1),

@@ -92,6 +92,16 @@ pub fn verify_consumed() {
     });
 }
 
+#[cfg(test)]
+pub fn install(lines: Vec<Vec<String>>) {
+    MANIFEST.with(|slot| *slot.borrow_mut() = Some(Manifest { lines, cursor: 0 }));
+}
+
+#[cfg(test)]
+pub fn consumed() -> usize {
+    MANIFEST.with(|slot| slot.borrow().as_ref().map_or(0, |manifest| manifest.cursor))
+}
+
 fn number<T: std::str::FromStr>(tokens: &[String], index: usize) -> T
 where
     T::Err: std::fmt::Debug,

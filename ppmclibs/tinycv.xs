@@ -168,8 +168,11 @@ map_raw_data(tinycv::Image self, SV *data, unsigned int x, unsigned int y, unsig
   CODE:
     STRLEN len;
     unsigned char *buf = (unsigned char *)SvPVbyte(data, len);
-    if (tinycv_image_map_raw_data(self, buf, len, x, y, w, h, info) < 0)
+    int status = tinycv_image_map_raw_data(self, buf, len, x, y, w, h, info);
+    if (status == -1)
         croak("map_raw_data: data is shorter than %ux%u pixels", w, h);
+    if (status < 0)
+        croak("map_raw_data: rectangle %u,%u %ux%u is outside the image", x, y, w, h);
 
 void
 map_raw_data_rgb555(tinycv::Image self, SV *data)
