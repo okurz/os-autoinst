@@ -14,7 +14,7 @@ import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from os_autoinst import log
 from os_autoinst.backend.base import Backend
@@ -53,6 +53,19 @@ ARG_VARIABLES = {
 _sleep = time.sleep
 
 
+class VncSocket(Protocol):
+    """The socket of a VNC client, closed before re-login."""
+
+    def close(self) -> None:
+        """Close the socket."""
+
+
+class VncClient(Protocol):
+    """The VNC client the backend closes before it selects a fresh console."""
+
+    socket: VncSocket
+
+
 def _system(cmd: list[str]) -> int:
     """Run one command synchronously and return its exit status."""
     return subprocess.run(cmd, check=False).returncode  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -75,7 +88,7 @@ class GeneralhwBackend(Backend):
         super().__init__(vars_dict, registry=registry)
         self.serialpid: int | None = None
         self.serial_process: subprocess.Popen[bytes] | None = None
-        self.vnc: object = None
+        self.vnc: VncClient | None = None
 
     def get_cmd(self, cmd: str) -> str:
         """Return the command variable expanded with GENERAL_HW_CMD_DIR and its arguments."""
@@ -148,7 +161,7 @@ class GeneralhwBackend(Backend):
     def relogin_vnc(self) -> bool:
         """Close the old VNC socket and select a fresh vnc-base console."""
         if self.vnc is not None:
-            self.vnc.socket.close()  # type: ignore[attr-defined]
+            self.vnc.socket.close()
             _sleep(RELOGIN_SLEEP_S)
         hostname = self.variables.get("GENERAL_HW_VNC_IP")
         if not hostname:
@@ -169,7 +182,7 @@ class GeneralhwBackend(Backend):
             },
             VNC_CONSOLE_CLASS,
         )
-        self.console_registry.console(CONSOLE).backend = self  # type: ignore[attr-defined]
+        self.console_registry.console(CONSOLE).backend = self
         return self._select_sut()
 
     def compute_hdd_args(self) -> list[object]:
@@ -178,7 +191,7 @@ class GeneralhwBackend(Backend):
         if not self.variables.get("HDD_1"):
             return hdd_args
         numdisks = self.variables.get("NUMDISKS") or 1
-        for index in range(1, int(numdisks) + 1):  # type: ignore[arg-type]
+        for index in range(1, int(numdisks) + 1):
             path = self.variables.get(f"HDD_{index}")
             if not path:
                 msg = f"Need variable HDD_{index}"
@@ -208,7 +221,7 @@ class GeneralhwBackend(Backend):
             },
             VIDEO_CONSOLE_CLASS,
         )
-        self.console_registry.console(CONSOLE).backend = self  # type: ignore[attr-defined]
+        self.console_registry.console(CONSOLE).backend = self
         return self._select_sut()
 
     def _select_sut(self) -> bool:
@@ -278,19 +291,19 @@ class GeneralhwBackend(Backend):
 
     def stop_serial_grab(self) -> int:
         """Terminate the serial grab; -1 when it is already gone, 0 when none was started."""
-        if self.serialpid is None:
+        if self.serialpid is None or self.serial_process is None:
             return 0
         try:
             os.kill(self.serialpid, signal.SIGTERM)
         except ProcessLookupError:
             return -1
-        return self.serial_process.wait()  # type: ignore[union-attr]
+        return self.serial_process.wait()
 
     def do_extract_assets(self, args: dict[str, object]) -> None:
         """Extract one disk image through GENERAL_HW_IMAGE_CMD; pflash variables are unsupported."""
         name = args.get("name")
         img_dir = args.get("dir")
-        hdd_num = int(args["hdd_num"]) - 1  # type: ignore[arg-type]
+        hdd_num = int(args["hdd_num"]) - 1
         if args.get("pflash_vars"):
             msg = "extracting pflash vars not supported"
             raise BackendError(msg)
