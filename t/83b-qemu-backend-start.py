@@ -128,6 +128,24 @@ def test_start_qemu_minimal_execution(tmp_path, monkeypatch):
     assert backend.select_write.get_name(42) == "qemu::start_qemu::qemu_pipe"
 
 
+def test_start_qemu_tolerates_a_missing_chattr(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    backend = QemuBackend({"ARCH": "x86_64", "QEMU_NO_KVM": 1, "QEMU_VIRTIO_RNG": 0})
+    monkeypatch.setattr(backend, "_init_qemu_binaries", lambda: ("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-img"))
+    monkeypatch.setattr(backend.proc, "init_blockdev_images", lambda: None)
+    monkeypatch.setattr(backend.proc, "exec_qemu", lambda cmdline: 43)
+    monkeypatch.setattr(backend.proc, "connect_qmp", lambda: FakeQmp())
+
+    def run(*args):
+        if args[0] == "/usr/bin/chattr":
+            raise FileNotFoundError("/usr/bin/chattr")
+        return (0, "")
+
+    monkeypatch.setattr(qemu_module.osutils, "run", run)
+    backend.start_qemu()
+    assert backend.qemupipe == 43
+
+
 def test_start_qemu_argv_matches_the_perl_builder(tmp_path, monkeypatch):
     fixture = {
         "ARCH": "x86_64",

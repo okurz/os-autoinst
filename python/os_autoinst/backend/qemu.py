@@ -181,7 +181,7 @@ class QemuBackend(QmpControlMixin, MigrationMixin, SnapshotMixin, ProcessMixin, 
 
         basedir = Path("raid").resolve()
         basedir.mkdir(parents=True, exist_ok=True)
-        osutils.run("/usr/bin/chattr", "+C", str(basedir))
+        osutils.run_diag("/usr/bin/chattr", "+C", str(basedir))
 
         self._setup_storage(bootfrom, basedir)
         cmdline = self._build_cmdline(builder, basedir, settings, use_usb_kbd=use_usb_kbd)
