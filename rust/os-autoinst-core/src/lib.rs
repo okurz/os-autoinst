@@ -17,6 +17,7 @@ pub mod corpus;
 #[cfg(test)]
 pub mod golden;
 pub mod image;
+pub mod jpeg;
 pub mod scale;
 pub mod search;
 pub mod vnc;

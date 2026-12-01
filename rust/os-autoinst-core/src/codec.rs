@@ -3,9 +3,9 @@
 
 //! PNG, PNM and JPEG decoding plus PNG/PPM encoding through the `image` crate.
 //!
-//! The C++ implementation asked OpenCV's imgcodecs. PNG and PNM are lossless,
-//! so the decoded BGR rasters are identical; JPEG decoding is not bit-exact
-//! between libjpeg-turbo and `zune-jpeg` and is compared by the corpus.
+//! The C++ implementation asked OpenCV's imgcodecs. PNG and PNM are lossless;
+//! JPEG goes through `crate::jpeg` (libjpeg-turbo), because `zune-jpeg` rounds
+//! differently and the ustreamer/VNC references are libjpeg-turbo pixels.
 
 use crate::image::{Image, CHANNELS};
 use image_crate::{DynamicImage, ImageFormat, ImageReader};
@@ -26,7 +26,14 @@ fn to_rgb(image: &Image) -> Vec<u8> {
 /// Decode a file the way `imread(filename, IMREAD_COLOR)` does: three channels,
 /// eight bits, alpha discarded.
 pub fn read(path: &Path) -> Option<Image> {
-    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let data = std::fs::read(path).ok()?;
+    decode(&data)
+}
+
+fn decode_raster(data: &[u8]) -> Option<Image> {
+    let reader = ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
     let decoded: DynamicImage = reader.decode().ok()?;
     let rgb = decoded.to_rgb8();
     let (width, height) = (rgb.width() as usize, rgb.height() as usize);
@@ -48,15 +55,19 @@ pub enum WriteStatus {
 /// migration keeps. JPEG is not bit-identical to libjpeg-turbo; see the S2b
 /// plan, which excludes it from byte parity.
 pub fn decode(data: &[u8]) -> Option<Image> {
-    let reader = ImageReader::new(std::io::Cursor::new(data))
-        .with_guessed_format()
-        .ok()?;
-    let decoded: DynamicImage = reader.decode().ok()?;
-    let rgb = decoded.to_rgb8();
-    let (width, height) = (rgb.width() as usize, rgb.height() as usize);
-    let mut bytes = rgb.into_raw();
-    to_bgr(&mut bytes);
-    Some(Image::from_raw(width, height, bytes))
+    decode_with(crate::jpeg::library(), data)
+}
+
+pub(crate) fn decode_with(library: Option<&crate::jpeg::TurboJpeg>, data: &[u8]) -> Option<Image> {
+    if crate::jpeg::is_jpeg(data) {
+        if let Some(turbo) = library {
+            match turbo.decode(data) {
+                Some(image) => return Some(image),
+                None => eprintln!("JPEG decode failed: {}", turbo.error()),
+            }
+        }
+    }
+    decode_raster(data)
 }
 
 /// Encode based on the extension, as `imwrite` does. Only the formats the
