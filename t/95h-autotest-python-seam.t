@@ -9,6 +9,7 @@ use lib "$Bin/..";
 use lib "$Bin/../external/os-autoinst-common/lib";
 use OpenQA::Test::TimeLimit '20';
 use Test::MockModule;
+use Test::Warnings ':report_warnings';
 use Test::Output qw(combined_from);
 use Cwd qw(abs_path);
 use bmwqemu;

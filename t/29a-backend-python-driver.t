@@ -154,7 +154,9 @@ subtest 'read_serial and do_extract_assets bridge to the child' => sub {
     my $driver = bless {}, 'backend::python_driver';
     {
         no warnings 'redefine';
+        ## no critic (Variables::ProtectPrivateVars)
         local *backend::python_driver::_send_json = sub ($self, $cmd) { push @calls, $cmd; return ['serial data', 5] };
+        ## use critic
         my @serial = $driver->read_serial(2);
         is_deeply \@serial, ['serial data', 5], 'read_serial returns the child reply';
         $driver->do_extract_assets({name => 'foo.qcow2'});
@@ -162,7 +164,9 @@ subtest 'read_serial and do_extract_assets bridge to the child' => sub {
     }
     {
         no warnings 'redefine';
+        ## no critic (Variables::ProtectPrivateVars)
         local *backend::python_driver::_send_json = sub ($self, $cmd) { return undef };
+        ## use critic
         my @serial = $driver->read_serial(undef);
         is_deeply \@serial, ['', 0], 'an empty reply falls back to an empty serial';
     }
