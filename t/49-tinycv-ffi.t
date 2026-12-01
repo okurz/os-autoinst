@@ -60,7 +60,8 @@ subtest 'image construction and pixel operations' => sub {
 
     my $patch = $image->copyrect(1, 1, 2, 1);
     is_deeply [$patch->xres, $patch->yres], [2, 1], 'copyrect extracts the rectangle';
-    is $image->copyrect(10, 0, 1, 1), undef, 'copyrect outside the image returns undef';
+    stderr_like { is $image->copyrect(10, 0, 1, 1), undef, 'copyrect outside the image returns undef' }
+    qr/ERROR - copyrect: out of range/, 'copyrect outside the image is logged';
 
     my $scaled = $image->scale(2, 1);
     is_deeply [$scaled->xres, $scaled->yres], [2, 1], 'scale returns the requested size';
@@ -135,7 +136,8 @@ subtest 'VNC colour map and raw data mappers' => sub {
 
     my $ast2100 = pack 'C*', 0, 0, 0, 0;
     my $error = '';
-    eval { $image->map_raw_data_ast2100($ast2100, length $ast2100) } or $error = $@;
+    stderr_like { eval { $image->map_raw_data_ast2100($ast2100, length $ast2100) } or $error = $@ }
+    qr/unsupported quality settings: subsamp 0/, 'ast2100 header rejected with the decoder diagnostic';
     is $error, '', 'ast2100 header rejected without dying';
 };
 
