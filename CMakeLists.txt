@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.17.0)
-project(os-autoinst LANGUAGES NONE)
+project(os-autoinst LANGUAGES C)
 
 # list non-C++ source files
 set(DOC_FILES
@@ -213,8 +213,10 @@ add_custom_target(
     COMMENT "Symlinking created executables into source directory"
     COMMAND chmod +x "${DEBUGVIEWER_LAUNCHER}"
     COMMAND mkdir -p "${CMAKE_CURRENT_SOURCE_DIR}/debugviewer"
+    COMMAND mkdir -p "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/arch/auto/tinycv"
     COMMAND mkdir -p "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/lib"
     COMMAND ln -fs "../../tinycv.pm" "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/lib/tinycv.pm"
+    COMMAND ln -fs $<TARGET_FILE:tinycv> "${CMAKE_CURRENT_SOURCE_DIR}/ppmclibs/blib/arch/auto/tinycv/tinycv.so"
     ${OUT_OF_SOURCE_TREE_BUILD_COMMANDS}
 )
 add_dependencies(symlinks rust-tools tinycv)

@@ -9,81 +9,29 @@ use Mojo::Base -strict, -signatures;
 use bmwqemu 'fctwarn';
 use File::Basename;
 use Math::Complex 'sqrt';
-use FFI::Platypus::Buffer ();
-use cv ();
+require Exporter;
+require DynaLoader;
 
-cv::ffi();
+use parent qw(Exporter DynaLoader);
 
-sub _image ($pointer) { bless \$pointer, 'tinycv::Image' }
-sub _vncinfo ($pointer) { bless \$pointer, 'tinycv::VNCInfo' }
-sub _pointer ($self) { $$self }
+our $VERSION = '1.0';
 
-sub default_thread_count () { cv::tinycv_default_thread_count() }
-
-sub create_threads ($thread_count = -1) { cv::tinycv_create_threads($thread_count) }
-
-# The XS wrappers used Perl's T_SYSRET typemap: -1 becomes undef and leaves
-# $!, everything else is the plain return value.
-sub _sysret ($value) { $value == -1 ? undef : $value }
-
-sub send_with_fd ($handle, $buffer, $fd) {
-    my $length = index $buffer, "\0";
-    $length = length $buffer if $length < 0;
-    return _sysret(cv::tinycv_send_with_fd(fileno $handle, FFI::Platypus::Buffer::scalar_to_pointer($buffer), $length, $fd));
-}
-
-sub set_socket_timeout ($socket, $seconds) {
-    return _sysret(cv::tinycv_set_socket_timeout($socket, $seconds));
-}
-
-sub new ($width, $height) { _image(cv::tinycv_image_new($width, $height)) }
-
-sub read ($file) {
-    my $pointer = cv::tinycv_image_read($file);
-    return $pointer ? _image($pointer) : undef;
-}
-
-sub from_ppm ($data) {
-    return _image(cv::tinycv_image_from_ppm(FFI::Platypus::Buffer::scalar_to_pointer($data), length $data));
-}
-
-sub new_vncinfo ($do_endian_conversion, $true_color, $bytes_per_pixel, $red_mask, $red_shift, $green_mask, $green_shift, $blue_mask, $blue_shift) { ## no critic (Subroutines::ProhibitManyArgs)
-    return _vncinfo(
-        cv::tinycv_vncinfo_new(
-            $do_endian_conversion ? 1 : 0, $true_color ? 1 : 0, $bytes_per_pixel,
-            $red_mask, $red_shift, $green_mask, $green_shift, $blue_mask, $blue_shift
-        ));
-}
-
-sub get_colour ($info, $index) {
-    my $blue = pack 'l', 0;
-    my $green = pack 'l', 0;
-    my $red = pack 'l', 0;
-    cv::tinycv_vncinfo_get_color(
-        $$info, $index,
-        FFI::Platypus::Buffer::scalar_to_pointer($blue),
-        FFI::Platypus::Buffer::scalar_to_pointer($green),
-        FFI::Platypus::Buffer::scalar_to_pointer($red));
-    return map { unpack 'l', $_ } $blue, $green, $red;
-}
-
-sub set_colour ($info, $index, $red, $green, $blue) {
-    cv::tinycv_vncinfo_set_color($$info, $index, $red, $green, $blue);
-}
-
-package tinycv::VNCInfo;
-
-use Mojo::Base -strict, -signatures;
-
-sub DESTROY ($self) {
-    my $pointer = $$self or return;
-    $$self = 0;
-    cv::tinycv_vncinfo_destroy($pointer);
-}
+bootstrap tinycv $VERSION;
 
 package tinycv::Image;
 
 use Mojo::Base -strict, -signatures;
+
+sub mean_square_error ($areas) {
+    my $mse = 0.0;
+    my $err;
+
+    for my $area (@$areas) {
+        $err = 1 - $area->{similarity};
+        $mse += $err * $err;
+    }
+    return $mse / scalar @$areas;
+}
 
 # returns hash with match hinformation
 # {
@@ -170,17 +118,6 @@ sub search_ ($self, $needle, $threshold, $search_ratio, $stopwatch = undef) {
     return $ret;
 }
 
-sub mean_square_error ($areas) {
-    my $mse = 0.0;
-    my $err;
-
-    for my $area (@$areas) {
-        $err = 1 - $area->{similarity};
-        $mse += $err * $err;
-    }
-    return $mse / scalar @$areas;
-}
-
 # bigger OK is better (0/1)
 # smaller error is better if not OK (0 perfect, 1 totally off)
 # if match is equal quality prefer workaround needle to non-workaround
@@ -253,110 +190,6 @@ sub write_with_thumbnail ($self, $filename) {
 
     mkdir $dir;
     $thumb->write("$dir/$base") or die "Unable to write '$dir/$base'\n";
-}
-
-sub write ($self, $file) {
-    my $status = cv::tinycv_image_write($$self, $file);
-    Carp::croak "Could not write image '$file': unsupported file format" if $status < 0;
-    return $status ? 1 : 0;
-}
-
-sub ppm_data ($self) {
-    my $length = pack 'L!', 0;
-    my $pointer = cv::tinycv_image_ppm($$self, FFI::Platypus::Buffer::scalar_to_pointer($length));
-    my $bytes = FFI::Platypus::Buffer::buffer_to_scalar($pointer, unpack 'L!', $length);
-    cv::tinycv_free($pointer);
-    return $bytes;
-}
-
-sub copy ($self) { tinycv::_image(cv::tinycv_image_copy($$self)) }
-
-sub xres ($self) { cv::tinycv_image_xres($$self) }
-
-sub yres ($self) { cv::tinycv_image_yres($$self) }
-
-sub replacerect ($self, $x, $y, $width, $height) {
-    cv::tinycv_image_replacerect($$self, $x, $y, $width, $height);
-}
-
-sub copyrect ($self, $x, $y, $width, $height) {
-    my $pointer = cv::tinycv_image_copyrect($$self, $x, $y, $width, $height);
-    return $pointer ? tinycv::_image($pointer) : undef;
-}
-
-sub map_raw_data ($self, $data, $x, $y, $width, $height, $info) {    ## no critic (Subroutines::ProhibitManyArgs)
-    cv::tinycv_image_map_raw_data($$self, FFI::Platypus::Buffer::scalar_to_pointer($data), $x, $y, $width, $height, $$info);
-}
-
-sub map_raw_data_rgb555 ($self, $data) {
-    cv::tinycv_image_map_raw_data_rgb555($$self, FFI::Platypus::Buffer::scalar_to_pointer($data));
-}
-
-sub map_raw_data_ast2100 ($self, $data, $length) {
-    cv::tinycv_image_map_raw_data_ast2100($$self, FFI::Platypus::Buffer::scalar_to_pointer($data), $length);
-}
-
-sub map_raw_data_zrle ($self, $x, $y, $width, $height, $info, $data, $length) {    ## no critic (Subroutines::ProhibitManyArgs)
-    return cv::tinycv_image_map_raw_data_zrle($$self, $x, $y, $width, $height, $$info, FFI::Platypus::Buffer::scalar_to_pointer($data), $length);
-}
-
-sub fill_pixel ($self, $data, $info, $x, $y, $width, $height) {    ## no critic (Subroutines::ProhibitManyArgs)
-    cv::tinycv_image_fill_pixel($$self, FFI::Platypus::Buffer::scalar_to_pointer($data), $$info, $x, $y, $width, $height);
-}
-
-sub map_raw_data_uyvy ($self, $data) {
-    cv::tinycv_image_map_raw_data_uyvy($$self, FFI::Platypus::Buffer::scalar_to_pointer($data));
-}
-
-sub blend ($self, $source, $x, $y) {
-    cv::tinycv_image_blend($$self, $$source, $x, $y);
-}
-
-sub threshold ($self, $level) { cv::tinycv_image_threshold($$self, $level); }
-
-sub get_pixel ($self, $x, $y) {
-    my $blue = pack 'l', 0;
-    my $green = pack 'l', 0;
-    my $red = pack 'l', 0;
-    cv::tinycv_image_get_pixel(
-        $$self, $x, $y,
-        FFI::Platypus::Buffer::scalar_to_pointer($blue),
-        FFI::Platypus::Buffer::scalar_to_pointer($green),
-        FFI::Platypus::Buffer::scalar_to_pointer($red));
-    return map { unpack 'l', $_ } $blue, $green, $red;
-}
-
-sub avgcolor ($self) {
-    my $average = pack 'f3', 0, 0, 0;
-    cv::tinycv_image_avgcolor($$self, FFI::Platypus::Buffer::scalar_to_pointer($average));
-    return unpack 'f3', $average;
-}
-
-sub search_needle ($self, $needle, $x, $y, $width, $height, $margin) {    ## no critic (Subroutines::ProhibitManyArgs)
-    my $similarity = pack 'd', 0;
-    my $found = pack 'l2', 0, 0;
-    my $count = pack 'L!', 0;
-    cv::tinycv_image_search(
-        $$self, $$needle, $x, $y, $width, $height, $margin,
-        FFI::Platypus::Buffer::scalar_to_pointer($similarity), FFI::Platypus::Buffer::scalar_to_pointer($found), FFI::Platypus::Buffer::scalar_to_pointer($count)
-    );
-    my $value = unpack 'd', $similarity;
-    my $found_count = unpack 'L!', $count;
-    return ($value) if $found_count < 2;
-    my @coordinates = unpack 'l2', $found;
-    return ($value, @coordinates);
-}
-
-sub scale ($self, $width, $height) { tinycv::_image(cv::tinycv_image_scale($$self, $width, $height)) }
-
-sub similarity ($self, $other) { cv::tinycv_image_similarity($$self, $$other) }
-
-sub absdiff ($self, $other) { tinycv::_image(cv::tinycv_image_absdiff($$self, $$other)) }
-
-sub DESTROY ($self) {
-    my $pointer = $$self or return;
-    $$self = 0;
-    cv::tinycv_image_destroy($pointer);
 }
 
 1;
