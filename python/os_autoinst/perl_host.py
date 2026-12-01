@@ -147,6 +147,10 @@ RUNNER = textwrap.dedent(
                 require $req->{path};
                 $ret = 1;
             }
+            elsif ($req->{cmd} eq 'load_module') {
+                _load_perl_module($req->{script});
+                $ret = 1;
+            }
             elsif ($req->{cmd} eq 'run_module') {
                 my $class = $req->{class};
                 my $test = $class->can('new') ? $class->new() : bless {}, $class;
@@ -390,6 +394,10 @@ class PerlHost:
     def load_main(self, main_path: str | Path) -> dict[str, object]:
         """Load main.pm in the Perl child, running its loadtest calls over RPC."""
         return self.request({"cmd": "load_main", "path": str(main_path)})
+
+    def load_module(self, script: str) -> dict[str, object]:
+        """Load and compile one Perl test module in the child."""
+        return self.request({"cmd": "load_module", "script": script})
 
     def run_module(self, class_name: str, run_args: object = None, script: str | None = None) -> dict[str, object]:
         """Instantiate and run one test module class in the Perl child."""
