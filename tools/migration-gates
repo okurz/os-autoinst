@@ -33,6 +33,7 @@ packages=(
     s0 s0b s1 s2a s2b s2c s3 s4f s4-qemu
     s4-svirt s4-generalhw s4-ipmi s4-s390x s4-spvm s4-pvm-hmc s4-vagrant s4-null s4-virt
     s4-vmware s4-s3270 s4-ssh s4-video-stream
+    s4-vnc s4-virtio-terminal
     s5 s6 s7
 )
 
@@ -335,6 +336,19 @@ package_gates() {
             perl_tests "t/26-video_stream.t" || return 1
             python_coverage_for "python/os_autoinst/console/video_base.py,python/os_autoinst/console/video_stream.py" \
                 t/88-video-stream-console.py
+            ;;
+        s4-vnc)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/27-consoles-vnc.t t/27-consoles-vnc_base.t t/27-consoles-local_xvnc.t t/45-vnctest.t" || return 1
+            python_coverage_for "python/os_autoinst/console/vnc_base.py,python/os_autoinst/console/local_xvnc.py,python/os_autoinst/console/vnc.py" \
+                t/104-vnc-base.py t/105-local-xvnc.py t/106-vnc.py
+            ;;
+        s4-virtio-terminal)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/10-virtio_terminal.t" || return 1
+            python_coverage_for "python/os_autoinst/console/virtio_terminal.py" t/107-virtio-terminal.py
             ;;
         s5)
             style_gates || return 1
