@@ -109,5 +109,23 @@ mod tests {
             WriteStatus::Unsupported
         );
         assert!(!write(&image, &directory.join("tinycv-unknown.bmp")));
+        assert_eq!(
+            write_status(&image, &directory.join("missing/tinycv-failed.png")),
+            WriteStatus::Failed
+        );
+    }
+
+    #[test]
+    fn decode_reads_an_in_memory_stream() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../t/data/frame1.ppm");
+        let bytes = std::fs::read(path).unwrap();
+        let from_stream = decode(&bytes).expect("PPM decodes from memory");
+        let from_file =
+            read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../t/data/frame1.ppm"));
+        assert_eq!(
+            from_stream.bgr,
+            from_file.expect("PPM decodes from a file").bgr
+        );
+        assert!(decode(b"not an image").is_none());
     }
 }

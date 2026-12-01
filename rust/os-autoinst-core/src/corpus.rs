@@ -353,7 +353,12 @@ pub fn run_differential_corpus() {
         legacy_image_avgcolor(legacy, &mut r, &mut g, &mut b);
         let mut avg = [0.0f32; 3];
         crate::image_avgcolor(rust, avg.as_mut_ptr());
-        expect_equal("image_avgcolor", "thresholded", (r, g, b), (avg[0], avg[1], avg[2]));
+        expect_equal(
+            "image_avgcolor",
+            "thresholded",
+            (r, g, b),
+            (avg[0], avg[1], avg[2]),
+        );
     }
 
     let other_pixels = gradient(40, 40)

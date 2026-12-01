@@ -39,12 +39,12 @@ fn manifest_path() -> std::path::PathBuf {
 }
 
 fn parse() -> Manifest {
-    let text = std::fs::read_to_string(manifest_path()).unwrap_or_else(|error| {
-        panic!(
-            "read the golden corpus {}: {error}",
-            manifest_path().display()
-        )
-    });
+    parse_at(&manifest_path())
+}
+
+fn parse_at(path: &std::path::Path) -> Manifest {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("read the golden corpus {}: {error}", path.display()));
     let lines = text
         .lines()
         .map(|line| line.split('\t').map(str::to_string).collect::<Vec<_>>())
@@ -302,16 +302,6 @@ pub unsafe fn legacy_image_copy(image: *mut LegacyImage) -> *mut LegacyImage {
     let _ = image;
     take("image_copy");
     handle()
-}
-
-pub unsafe fn legacy_image_xres(image: *mut LegacyImage) -> c_long {
-    let _ = image;
-    number(&take("image_xres"), 0)
-}
-
-pub unsafe fn legacy_image_yres(image: *mut LegacyImage) -> c_long {
-    let _ = image;
-    number(&take("image_yres"), 0)
 }
 
 pub unsafe fn legacy_image_replacerect(
@@ -574,6 +564,59 @@ mod tests {
             digest(1, 1, &[0, 0, 0]),
             format!("1x1:3:{}", hex_digest(&[0, 0, 0]))
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "read the golden corpus")]
+    fn a_missing_manifest_panics() {
+        parse_at(std::path::Path::new("/nonexistent/tinycv-golden.tsv"));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "golden manifest entry 0 is opencv_default_thread_count, the corpus asked for image_new"
+    )]
+    fn a_reordered_call_names_the_expected_tag() {
+        MANIFEST.with(|slot| *slot.borrow_mut() = None);
+        take("image_new");
+    }
+
+    #[test]
+    #[should_panic(expected = "golden manifest ends at image_raw_pixels")]
+    fn a_short_manifest_reports_the_missing_entry() {
+        MANIFEST.with(|slot| {
+            *slot.borrow_mut() = Some(Manifest {
+                lines: vec![vec!["image_new".to_string()]],
+                cursor: 0,
+            })
+        });
+        take("image_new");
+        take("image_raw_pixels");
+    }
+
+    #[test]
+    #[should_panic(expected = "unused entries")]
+    fn verify_consumed_loads_the_manifest_on_first_use() {
+        MANIFEST.with(|slot| *slot.borrow_mut() = None);
+        verify_consumed();
+    }
+
+    #[test]
+    #[should_panic(expected = "the golden manifest has 1 unused entries")]
+    fn unused_manifest_entries_fail_the_run() {
+        MANIFEST.with(|slot| {
+            *slot.borrow_mut() = Some(Manifest {
+                lines: vec![vec!["image_new".to_string()]],
+                cursor: 0,
+            })
+        });
+        verify_consumed();
+    }
+
+    #[test]
+    #[should_panic(expected = "golden manifest boolean: yes")]
+    fn an_unknown_boolean_token_panics() {
+        boolean(&["yes".to_string()], 0);
     }
 
     #[test]

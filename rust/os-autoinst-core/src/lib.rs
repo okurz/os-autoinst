@@ -842,6 +842,8 @@ mod abi_tests {
             image_replacerect(image, 0, 8, 4, 4);
             image_replacerect(image, 1, 1, 4, 4);
             assert!(image_copyrect(image, -1, 1, 4, 4).is_null());
+            assert!(image_copyrect(image, 0, -1, 4, 4).is_null());
+            assert!(image_copyrect(image, 0, 8, 4, 4).is_null());
             let rect = image_copyrect(image, 1, 1, 4, 4);
             assert!(!rect.is_null());
             image_destroy(rect);
@@ -895,6 +897,11 @@ mod abi_tests {
             assert!(!read_back.is_null());
             image_destroy(read_back);
             libc::unlink(path.as_ptr());
+
+            let unsupported = CString::new("/tmp/os-autoinst-core-abi-test.bmp").unwrap();
+            assert_eq!(image_write(image, unsupported.as_ptr()), -1);
+            let unwritable = CString::new("/nonexistent/os-autoinst-core.png").unwrap();
+            assert_eq!(image_write(image, unwritable.as_ptr()), 0);
             image_destroy(image);
 
             let missing = CString::new("/nonexistent/os-autoinst-core.png").unwrap();
