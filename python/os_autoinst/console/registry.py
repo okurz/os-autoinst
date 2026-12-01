@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from os_autoinst.backend.errors import ERR_NO_CONSOLE, BackendError, LegacyConsoleError
 from os_autoinst.console.ipmi_sol import IpmiSol
 from os_autoinst.console.local_xvnc import LocalXvnc
+from os_autoinst.console.s3270 import S3270
 from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
 from os_autoinst.console.virtio_terminal import VirtioTerminal
@@ -58,6 +59,8 @@ _CLASSES: dict[str, type[Console]] = {
     "ipmi-sol": IpmiSol,
     "consoles::virtio_terminal": VirtioTerminal,
     "virtio_terminal": VirtioTerminal,
+    "consoles::s3270": S3270,
+    "s3270": S3270,
 }
 
 
