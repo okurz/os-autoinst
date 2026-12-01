@@ -31,6 +31,7 @@ from os_autoinst.console.registry import ConsoleRegistry
 _CURRENT = None
 _IMPLEMENTATIONS = {
     "qemu": ("os_autoinst.backend.qemu", "QemuBackend"),
+    "ipmi": ("os_autoinst.backend.ipmi", "IpmiBackend"),
     "vagrant": ("os_autoinst.backend.vagrant", "VagrantBackend"),
 }
 

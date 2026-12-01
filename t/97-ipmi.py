@@ -9,6 +9,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import pytest
 from ipmi_helpers import Runner, completed, make_backend, make_registry, make_vars, record_ipmitool
 from os_autoinst.backend import ipmi as ipmi_module
+from os_autoinst.backend.base import Backend
 from os_autoinst.backend.errors import BackendError
 from os_autoinst.backend.ipmi import IpmiBackend
 
@@ -34,6 +35,10 @@ def sleeps(monkeypatch):
 def test_backend_requires_worker_hostname():
     with pytest.raises(BackendError, match="Need variable WORKER_HOSTNAME"):
         IpmiBackend({})
+
+
+def test_backend_selection_returns_the_ipmi_backend():
+    assert isinstance(Backend(make_vars(BACKEND="ipmi")), IpmiBackend)
 
 
 def test_ipmi_cmdline_uses_the_default_options():
