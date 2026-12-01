@@ -65,6 +65,9 @@ style_gates() {
     run tidy tools/tidyall --git || return 1
     run perl-style make test-perl-testsuite TESTS="xt/01-style.t xt/02-perlcritic.t" || return 1
     [[ -d python ]] && { run python-style tools/check-python-style || return 1; }
+    [[ -d python ]] && { run python-maintainability tools/check-python-maintainability || return 1; }
+    [[ -d python ]] && { run python-code-health tools/check-python-code-health || return 1; }
+    [[ -d python ]] && { run python-conventions tools/check-python-conventions || return 1; }
     return 0
 }
 
@@ -274,10 +277,11 @@ package_gates() {
         s4-svirt)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/22-svirt.t t/29-backend-svirt.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/svirt.py,python/os_autoinst/console/ssh_screen.py,python/os_autoinst/console/ssh_virtsh.py,python/os_autoinst/console/console_proxy.py,python/os_autoinst/console/registry.py" \
+            perl_tests "t/22-svirt.t t/29-backend-svirt.t t/26-ssh_screen.t t/27-consoles-sshVirtsh.t t/27-consoles-ssh_virtsh_sut.t t/32-console_proxy.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/svirt.py,python/os_autoinst/backend/svirt_ssh.py,python/os_autoinst/backend/svirt_commands.py,python/os_autoinst/backend/svirt_vm.py,python/os_autoinst/console/ssh_screen.py,python/os_autoinst/console/serial_terminal.py,python/os_autoinst/console/ssh_virtsh.py,python/os_autoinst/console/virsh_commands.py,python/os_autoinst/console/virsh_domain_xml.py,python/os_autoinst/console/virsh_errors.py,python/os_autoinst/console/virsh_lifecycle.py,python/os_autoinst/console/console_proxy.py,python/os_autoinst/console/registry.py" \
                 t/81-console-registry.py t/85-ssh-screen.py t/85a-console-proxy.py \
-                t/86-ssh-virtsh.py t/87-backend-svirt.py
+                t/86-ssh-virtsh.py t/86a-ssh-virtsh-xml.py t/86b-ssh-virtsh-lifecycle.py \
+                t/87-backend-svirt.py t/87a-svirt-ssh.py t/87b-svirt-commands.py t/87c-svirt-vm.py
             ;;
         s4-generalhw)
             style_gates || return 1
@@ -301,13 +305,12 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/25-spvm.t t/29-backend-spvm.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/spvm.py" t/92-spvm.py
+            python_coverage_for "python/os_autoinst/backend/spvm.py" t/99-spvm.py
             ;;
         s4-pvm-hmc)
             style_gates || return 1
             compile_gate || return 1
-            note pvm-hmc-tests "no existing test for backend/pvm_hmc.pm"
-            python_coverage_for "python/os_autoinst/backend/pvm_hmc.py" t/93-pvm-hmc.py
+            python_coverage_for "python/os_autoinst/backend/pvm_hmc.py" t/100-pvm-hmc.py
             ;;
         s4-vagrant)
             style_gates || return 1
@@ -335,7 +338,13 @@ package_gates() {
         s5)
             style_gates || return 1
             compile_gate || return 1
-            perl_tests "t/03-testapi.t t/08-autotest.t t/17-basetest.t t/05-distribution.t t/30-mmapi.t" || return 1
+            perl_tests "t/03-testapi.t t/08-autotest.t t/17-basetest.t t/05-distribution.t t/30-mmapi.t t/01-test_needle.t" || return 1
+            pytest_gates t/85-mmapi.py t/86-lockapi.py t/87-needle.py t/88-basetest.py \
+                t/89-distribution.py t/90a-testapi-vars.py t/90b-testapi-input.py \
+                t/90c-testapi-screen.py t/90d-testapi-mouse.py t/90e-testapi-upload.py \
+                t/90f-testapi-vm.py t/90g-testapi-misc.py t/91-autotest.py \
+                t/92-perl-host.py t/93-lua-host.py t/94-native-import.py || return 1
+            full_stack || return 1
             python_coverage t
             ;;
         s6)

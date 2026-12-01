@@ -116,3 +116,22 @@ class ConsoleBackend:
     def get_wait_still_screen_on_here_doc_input(self, _args: dict[str, object] | None = None) -> int:  # ruff: ignore[no-self-use]
         """Return the here-document wait policy."""
         return 0
+
+    def proxy_console_call(self, wrapped_call: dict[str, object]) -> dict[str, object]:
+        """Invoke a method on a named console and return the wrapped result."""
+        console_name = str(wrapped_call.get("console", ""))
+        function_name = str(wrapped_call.get("function", ""))
+        raw_args = wrapped_call.get("args")
+        args = list(raw_args) if isinstance(raw_args, (list, tuple)) else []
+        try:
+            target = self.console(console_name)
+            func = getattr(target, function_name)
+            res = func(*args)
+        except Exception as exc:  # ruff: ignore[blind-except]
+            return {"exception": f"{wrapped_call}\n{exc}"}
+        else:
+            return {"result": res}
+
+    def backend_proxy_console_call(self, wrapped_call: dict[str, object]) -> dict[str, object]:
+        """Alias for proxy_console_call matching the isotovideo command name."""
+        return self.proxy_console_call(wrapped_call)
