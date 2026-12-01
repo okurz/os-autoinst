@@ -123,8 +123,6 @@ MMAPI_EXPORTS = (
     "get_current_job_id",
 )
 
-LOG_EXPORTS = ("init_logger", "diag", "fctres", "fctinfo", "fctwarn", "modstate")
-
 OSUTILS_EXPORTS = ("qv", "quote", "run", "runcmd", "runcmd_out", "run_diag", "port_details", "wait_attempt")
 
 NEEDLE_EXPORTS = ("init", "default_needles_dir", "needles_dir", "set_needles_dir", "tags", "all")
@@ -184,7 +182,6 @@ FORWARDER_MODULES: dict[str, ModuleSpec] = {
             " return $self; }\n"
         ),
     ),
-    "log": ModuleSpec(export_ok=LOG_EXPORTS, variables=(("$", "direct_output"),)),
     "osutils": ModuleSpec(export_ok=OSUTILS_EXPORTS, list_returns=frozenset({"qv", "run", "runcmd_out"})),
     "needle": ModuleSpec(
         export_ok=NEEDLE_EXPORTS,

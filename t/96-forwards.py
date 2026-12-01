@@ -12,23 +12,18 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import autotest, log, needle, perl_forwarders, perl_host, testapi
+from os_autoinst import autotest, needle, perl_forwarders, perl_host, testapi
 
 MAIN_PM = textwrap.dedent(
     """
-    use log;
     use needle;
     use osutils;
     use sample;
     use testapi;
 
-    log::fctres('forwarded fctres');
     my ($status, $output) = osutils::runcmd_out('printf', 'from-perl');
     testapi::set_var('RUNC_VERSION', "$status:$output");
     testapi::set_var('QV_WORDS', join(',', osutils::qv(" one\\ttwo\\nthree ")));
-
-    $log::direct_output = 1;
-    testapi::set_var('DIRECT_OUTPUT_READ', $log::direct_output ? 1 : 0);
 
     $needle::tags{probe} = 'value';
     testapi::set_var('TAG_PROBE_EXISTS', exists $needle::tags{probe} ? 1 : 0);
@@ -45,6 +40,7 @@ MAIN_PM = textwrap.dedent(
         return 'cleaned';
     };
     testapi::set_var('CLEANUP_ROUNDTRIP', needle::get_cleanuphandler() == $needle::cleanuphandler ? 1 : 0);
+    testapi::set_var('CLEANUP_IS_CODE', ref $needle::cleanuphandler eq 'CODE' ? 1 : 0);
     1;
     """
 ).lstrip()
@@ -53,13 +49,9 @@ SAMPLE_PM = textwrap.dedent(
     """
     package sample;
     use feature 'signatures';
-    use log;
     use osutils;
     sub new ($class) { bless {}, $class }
-    sub run ($self) {
-        log::fctinfo('from run');
-        return {quote => osutils::quote('quoted value')};
-    }
+    sub run ($self) { return {quote => osutils::quote('quoted value')} }
     1;
     """
 ).lstrip()
@@ -70,19 +62,16 @@ def _reset_state() -> None:
     needle.cleanuphandler = None
     needle.tags.clear()
     needle.set_needles_dir(None)
-    log.direct_output = False
 
 
 @pytest.fixture
-def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> perl_host.PerlHost:
+def host(tmp_path: Path) -> perl_host.PerlHost:
     """Start a Perl child with the generated forwarders and load MAIN_PM.
 
     Yields:
         The running host, with MAIN_PM already loaded through the forwarders.
 
     """
-    monkeypatch.setattr(log, "fctres", MagicMock())
-    monkeypatch.setattr(log, "fctinfo", MagicMock())
     class_dir = tmp_path / "tests"
     class_dir.mkdir()
     (class_dir / "sample.pm").write_text(SAMPLE_PM, encoding="utf-8")
@@ -98,12 +87,25 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> perl_host.PerlHost:
 
 
 def test_module_entries_registered() -> None:
-    for module in ("log", "osutils", "needle"):
+    for module in ("osutils", "needle"):
         assert module in perl_host._DISPATCH_MODULES
         source = perl_forwarders.render(module)
         assert f"package {module};" in source
         assert "our @EXPORT" in source
         assert "main::rpc_call" in source
+
+
+def test_log_stays_host_internal(tmp_path: Path) -> None:
+    assert "log" not in perl_forwarders.FORWARDER_MODULES
+    assert "log" not in perl_host._DISPATCH_MODULES
+    assert not (tmp_path / "log.pm").exists()
+    assert "log.pm" not in [path.name for path in perl_forwarders.write_all(tmp_path)]
+
+
+def test_non_json_objects_are_dropped_from_replies() -> None:
+    assert perl_host._json_safe(object()) is None
+    assert perl_host._json_safe([object(), 1]) == [None, 1]
+    assert perl_host._json_safe({"object": object()}) == {"object": None}
 
 
 def test_declared_variables_exist_on_the_python_side() -> None:
@@ -126,31 +128,23 @@ def test_every_generated_forwarder_compiles(tmp_path: Path) -> None:
 
 def test_variable_allowlist_is_declared() -> None:
     assert perl_forwarders.VARIABLES["needle"] == ("needles", "tags", "cleanuphandler")
-    assert perl_forwarders.VARIABLES["log"] == ("direct_output",)
     assert perl_forwarders.VARIABLES["osutils"] == ()
     source = perl_forwarders.render("needle")
     assert "tie $cleanuphandler, 'needle::Variable'" in source
     assert "tie %tags, 'needle::Variable'" in source
     assert "sub set_cleanuphandler ($value)" in source
+    assert "sub get_cleanuphandler ()" in source
 
 
 def test_forwarded_call_reaches_python(host: perl_host.PerlHost) -> None:
-    log.fctres.assert_called_once_with("forwarded fctres")
     result = host.run_module("sample")
     assert result["status"] == "ok"
     assert result["ret"] == {"quote": "'quoted value'"}
-    log.fctinfo.assert_called_once_with("from run")
 
 
 def test_forwarded_subroutines_reach_python(host: perl_host.PerlHost) -> None:
     assert testapi.get_var("RUNC_VERSION") == "0:from-perl"
     assert testapi.get_var("QV_WORDS") == "one,two,three"
-
-
-def test_scalar_variable_read_and_write(host: perl_host.PerlHost) -> None:
-    assert log.direct_output == 1
-    assert testapi.get_var("DIRECT_OUTPUT_READ") == 1
-    assert "our $direct_output;" in perl_forwarders.render("log")
 
 
 def test_hash_variable_reads_writes_and_deletes(host: perl_host.PerlHost) -> None:
@@ -163,6 +157,7 @@ def test_hash_variable_reads_writes_and_deletes(host: perl_host.PerlHost) -> Non
 def test_coderef_variable_is_called_back_into_perl(host: perl_host.PerlHost, tmp_path: Path) -> None:
     assert isinstance(needle.cleanuphandler, perl_host.PerlCallback)
     assert testapi.get_var("CLEANUP_ROUNDTRIP") == 1
+    assert testapi.get_var("CLEANUP_IS_CODE") == 1
 
     needles_dir = tmp_path / "needles"
     needles_dir.mkdir()
@@ -184,10 +179,10 @@ def test_unknown_variable_is_refused() -> None:
     host = perl_host.PerlHost()
     with pytest.raises(RuntimeError, match="variable &needle::logger is not forwarded"):
         host._dispatch_call("needle", "get_variable", ["logger"])
-    with pytest.raises(RuntimeError, match="variable &log::needles is not forwarded"):
-        host._dispatch_call("log", "set_variable", ["needles", 1])
-    with pytest.raises(RuntimeError, match="variable &log:: is not forwarded"):
-        host._dispatch_call("log", "get_variable", [])
+    with pytest.raises(RuntimeError, match="variable &osutils::tags is not forwarded"):
+        host._dispatch_call("osutils", "set_variable", ["tags", 1])
+    with pytest.raises(RuntimeError, match="variable &osutils:: is not forwarded"):
+        host._dispatch_call("osutils", "get_variable", [])
 
 
 def test_perl_callback_failure_is_reported(host: perl_host.PerlHost) -> None:

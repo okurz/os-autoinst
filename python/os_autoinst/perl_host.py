@@ -197,7 +197,6 @@ _DISPATCH_MODULES: dict[str, str] = {
     "mmapi": "mmapi",
     "basetest": "basetest",
     "distribution": "distribution",
-    "log": "log",
     "osutils": "osutils",
     "needle": "needle",
 }
