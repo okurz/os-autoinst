@@ -12,6 +12,19 @@ use Test::MockModule;
 use Test::Warnings ':report_warnings';
 use Test::Output qw(combined_from);
 use Cwd qw(abs_path);
+
+our $MOCK_EXEC_FAILURE = 0;
+
+BEGIN {
+    *CORE::GLOBAL::exec = sub {
+        if ($main::MOCK_EXEC_FAILURE) {
+            $! = 2;
+            return;
+        }
+        CORE::exec(@_);
+    };
+}
+
 use bmwqemu;
 use autotest;
 
@@ -25,6 +38,12 @@ subtest 'implementation selection uses the registry value' => sub {
     is autotest::_autotest_implementation(), 'python', 'vars.json selects python';
     local $ENV{OS_AUTOINST_IMPL_AUTOTEST} = 'legacy';
     is autotest::_autotest_implementation(), 'legacy', 'the environment wins';
+};
+
+subtest 'the exec failure is reported' => sub {
+    local $MOCK_EXEC_FAILURE = 1;
+    throws_ok { autotest::_exec_python_autotest() } qr/unable to exec Python autotest: No such file or directory/,
+      'the child dies with the exec error';
 };
 
 subtest 'the python process is spawned and stopped' => sub {

@@ -460,6 +460,11 @@ sub _autotest_implementation () {
     return $ENV{OS_AUTOINST_IMPL_AUTOTEST} // $bmwqemu::vars{OS_AUTOINST_IMPL_AUTOTEST} // 'legacy';
 }
 
+sub _exec_python_autotest () {
+    exec 'python3', '-c', 'import sys; from os_autoinst.autotest import _child_main; sys.exit(_child_main())';
+    die "unable to exec Python autotest: $!";
+}
+
 sub start_python_process () {
     my $child;
     socketpair $child, $isotovideo, AF_UNIX, SOCK_STREAM, PF_UNSPEC
@@ -480,8 +485,7 @@ sub start_python_process () {
             $ENV{OS_AUTOINST_AUTOTEST_FD} = fileno $isotovideo;
             my $pythonpath = "$bmwqemu::topdir/python";
             $ENV{PYTHONPATH} = join ':', grep { defined && length } $pythonpath, $ENV{PYTHONPATH};
-            exec 'python3', '-c', 'import sys; from os_autoinst.autotest import _child_main; sys.exit(_child_main())';
-            die "unable to exec Python autotest: $!";    # uncoverable statement
+            _exec_python_autotest();
         },
         sleeptime_during_kill => 0.1,
         total_sleeptime_during_kill => 5,
