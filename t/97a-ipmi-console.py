@@ -156,10 +156,10 @@ def test_ipmi_sol_console_is_selected_for_the_ipmi_backend():
     assert isinstance(registry.console("sol"), DummyConsole)
 
 
-def test_ipmi_xterm_is_left_to_the_ssh_family():
+def test_ipmi_xterm_uses_the_ssh_family_implementation():
     registry = make_registry({"sol": {"class": SOL_CLASS, "args": {}}}, env={"OS_AUTOINST_IMPL_BACKEND": "python"})
 
-    assert registry.implementation("sol") == "legacy"
+    assert registry.implementation("sol") == "python"
 
 
 def test_per_console_override_wins_over_the_ipmi_default():
