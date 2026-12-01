@@ -18,6 +18,7 @@ from typing import cast
 from os_autoinst import autotest, commands, ipc, log, needle, state, testapi
 from os_autoinst import vars as runtime_vars
 from os_autoinst.isotovideo import command_handler, driver, utils
+from os_autoinst.isotovideo.exceptions import SignalExit
 
 EXIT_STATUS_OK = 0
 EXIT_STATUS_ERR = 1
@@ -179,7 +180,7 @@ class Runner:
             self.backend.stop()
         self.stop_commands(f"received signal {sig}")
         self.stop_autotest()
-        raise SystemExit(EXIT_STATUS_ERR)
+        raise SignalExit(EXIT_STATUS_ERR)
 
     def setup_signal_handler(self) -> None:
         """Install the TERM, INT and HUP handlers."""
@@ -254,9 +255,16 @@ class Runner:
                 runtime_vars.set_var(key, match.group(2))
                 log.diag(f"Setting forced test parameter {key} -> {match.group(2)}")
 
-    def init(self, args: list[str] | None = None) -> None:
+    def init(self, args: list[str] | None = None, registry: dict[str, str] | None = None) -> None:
         """Initialize variables, prepare the job and spawn autotest then the backend."""
         self._init_bmwqemu(args or [])
+        if registry is not None:
+            for component, value in sorted(registry.items()):
+                variable = f"OS_AUTOINST_IMPL_{component}"
+                runtime_vars.set_var(variable, value)
+                log.diag(f"Component registry: {variable}={value}")
+        if runtime_vars.get_var("CASEDIR"):
+            autotest.ensure_perl_host()
         self.prepare()
         self.start_autotest()
         self.create_backend()

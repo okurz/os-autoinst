@@ -146,7 +146,7 @@ def test_start_vm(monkeypatch: pytest.MonkeyPatch) -> None:
     screenshots.rmdir()
     assert instance.start_vm() == 1
     assert '"qemu"' in Path(driver.BACKEND_RUN_FILE).read_text()
-    monkeypatch.setattr(instance, "send_json", lambda data: 0)
+    monkeypatch.setattr(instance, "send_json", lambda data: None)
     with pytest.raises(RuntimeError, match="failed to start VM"):
         instance.start_vm()
 

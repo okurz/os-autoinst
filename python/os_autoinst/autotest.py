@@ -202,6 +202,7 @@ def loadtest(
 
     fullname = f"{category}-{mod_name}"
     if script_path.suffix == ".pm" and _perl_host is not None:
+        _perl_host.load_module(script)  # type: ignore[attr-defined]
         test: BaseTest = _perl_test_proxy(category)
     elif script_path.suffix == ".lua":
         test = _lua_test(script_path, category)
@@ -520,6 +521,19 @@ def _ensure_perl_host() -> object:
         host.start()
         _perl_host = host
     return _perl_host
+
+
+def ensure_perl_host() -> object:
+    """Return the persistent Perl host, creating it when needed."""
+    return _ensure_perl_host()
+
+
+def close_perl_host() -> None:
+    """Close and forget the persistent Perl host."""
+    global _perl_host  # ruff: ignore[global-statement]
+    if _perl_host is not None:
+        _perl_host.close()  # type: ignore[attr-defined]
+        _perl_host = None
 
 
 def load_main(main_path: str | Path) -> object:
