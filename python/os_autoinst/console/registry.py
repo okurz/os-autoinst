@@ -15,6 +15,7 @@ from os_autoinst.console.serial_screen import SerialScreen
 from os_autoinst.console.ssh_virtsh import SshVirtsh, SshVirtshSUT
 from os_autoinst.console.vnc import VNC
 from os_autoinst.console.vnc_base import VncBase
+from os_autoinst.console.virtio_terminal import VirtioTerminal
 
 if TYPE_CHECKING:
     from os_autoinst.backend.base import Backend
@@ -55,6 +56,8 @@ _CLASSES: dict[str, type[Console]] = {
     "VNC": VNC,
     "consoles::ipmiSol": IpmiSol,
     "ipmi-sol": IpmiSol,
+    "consoles::virtio_terminal": VirtioTerminal,
+    "virtio_terminal": VirtioTerminal,
 }
 
 
