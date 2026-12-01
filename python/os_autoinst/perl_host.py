@@ -128,7 +128,11 @@ RUNNER = textwrap.dedent(
         my $ret;
         $run_args = $req->{run_args} if exists $req->{run_args};
         my $ok = eval {
-            require $req->{script} if $req->{cmd} ne 'load_main' && $req->{script};
+            if ($req->{cmd} ne 'load_main' && $req->{script}) {
+                my $name = $req->{class};
+                my $loaded = eval "package $name; require '$req->{script}'; 1";
+                die $@ unless $loaded;
+            }
             if ($req->{cmd} eq 'load_main') {
                 require $req->{path};
                 $ret = 1;
