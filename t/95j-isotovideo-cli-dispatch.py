@@ -175,6 +175,39 @@ def test_main_python_stack_without_casedir(monkeypatch: pytest.MonkeyPatch) -> N
     assert closed == [True]
 
 
+def test_main_calls_init_and_spawns_debuggers(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class LifecycleRunner(FakeRunner):
+        def prepare(self) -> None:
+            calls.append("prepare")
+
+        def start_autotest(self) -> None:
+            calls.append("autotest")
+
+        def create_backend(self) -> None:
+            calls.append("backend")
+
+        def init(self, args: list[str] | None = None, registry: dict[str, str] | None = None) -> None:
+            self.calls.append(("init", args, registry))
+            self.prepare()
+            self.start_autotest()
+            self.create_backend()
+
+    monkeypatch.setattr(cli, "resolve_component_registry", _python_registry)
+    monkeypatch.setattr(log, "diag", lambda *_args: None)
+    monkeypatch.setattr(log, "init_logger", lambda: None)
+    monkeypatch.setattr(log, "fctwarn", lambda *_args: None)
+    monkeypatch.setattr(utils, "spawn_debuggers", lambda: calls.append("debuggers"))
+    monkeypatch.setattr(utils, "handle_generated_assets", lambda _handler, _clean: 0)
+    runner = LifecycleRunner()
+    monkeypatch.setattr(runner_module, "Runner", lambda: runner)
+    monkeypatch.setattr(autotest, "close_perl_host", lambda: None)
+    assert cli.main([]) == 0
+    assert "debuggers" in calls
+    assert ("init", [], _python_registry()) in runner.calls
+
+
 def test_main_debug_and_exit_status(monkeypatch: pytest.MonkeyPatch) -> None:
     logged: list[bool] = []
     monkeypatch.setattr(cli, "resolve_component_registry", _python_registry)
