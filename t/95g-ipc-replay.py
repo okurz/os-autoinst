@@ -9,7 +9,7 @@ import pytest
 from os_autoinst import vars
 from os_autoinst.isotovideo import command_handler
 
-FIXTURE = Path(__file__).parent / "data" / "isotovideo" / "command-transcript.ndjson"
+FIXTURE = Path(__file__).parent / "data" / "isotovideo" / "command-transcript"
 ANSWER = 2
 CMD_SRV = 0
 BACKEND = 1
