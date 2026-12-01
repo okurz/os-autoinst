@@ -439,6 +439,16 @@ def _assets_to_extract(handler: command_handler.CommandHandler) -> list[dict[str
     return to_extract
 
 
+def _extract_asset(asset: dict[str, object]) -> bool:
+    """Extract one asset and report a backend failure in the state file."""
+    try:
+        command_handler.get_backend().extract_assets(asset)
+    except Exception as err:  # ruff: ignore[blind-except]
+        state.serialize_state("backend", f"unable to extract assets: {err}", error=True)
+        return False
+    return True
+
+
 def handle_generated_assets(handler: command_handler.CommandHandler, clean_shutdown: object) -> int:
     """Extract and publish the disk assets produced by the job."""
     if not re.search(r"^(qemu|generalhw)$", str(runtime_vars.get_var("BACKEND") or "")):
@@ -453,10 +463,7 @@ def handle_generated_assets(handler: command_handler.CommandHandler, clean_shutd
         return 1
     return_code = 0
     for asset in to_extract:
-        try:
-            command_handler.get_backend().extract_assets(asset)
-        except Exception as err:  # ruff: ignore[blind-except]
-            state.serialize_state("backend", f"unable to extract assets: {err}", error=True)
+        if not _extract_asset(asset):
             return_code = 1
     return return_code
 
