@@ -20,6 +20,7 @@ from os_autoinst.backend.errors import (
     ERR_CLOSE,
     ERR_NO_COMMAND,
     ERR_ONLY_ONE,
+    ERR_UNKNOWN_BACKEND,
     ERR_UNKNOWN_COMMAND,
     BackendError,
     UnknownCommandError,
@@ -29,11 +30,6 @@ from os_autoinst.backend.serial import SerialBackend
 from os_autoinst.console.registry import ConsoleRegistry
 
 _CURRENT = None
-_IMPLEMENTATIONS = {
-    "qemu": ("os_autoinst.backend.qemu", "QemuBackend"),
-    "vagrant": ("os_autoinst.backend.vagrant", "VagrantBackend"),
-}
-
 
 class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend, ConsoleBackend):
     """The backend process: command dispatch, capture loop and console access."""
@@ -44,11 +40,22 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         *_args: object,
         **_kwargs: object,
     ) -> Self:
-        """Create a backend instance, delegating to the implementation named by BACKEND."""
-        implementation = _IMPLEMENTATIONS.get(str((variables or {}).get("BACKEND")))
-        if cls is Backend and implementation is not None:
-            module = importlib.import_module(implementation[0])
-            return super().__new__(getattr(module, implementation[1]))
+        """Create a backend instance, delegating to the module selected by BACKEND."""
+        name = (variables or {}).get("BACKEND")
+        if cls is Backend and name:
+            module_name = f"os_autoinst.backend.{str(name).replace('-', '_')}"
+            try:
+                module = importlib.import_module(module_name)
+            except ModuleNotFoundError as err:
+                if err.name != module_name:
+                    raise
+                raise BackendError(ERR_UNKNOWN_BACKEND.format(name=name)) from err
+            class_name = "".join(part.capitalize() for part in module_name.rsplit(".", 1)[-1].split("_")) + "Backend"
+            try:
+                backend_class = getattr(module, class_name)
+            except AttributeError as err:
+                raise BackendError(ERR_UNKNOWN_BACKEND.format(name=name)) from err
+            return super().__new__(backend_class)
         return super().__new__(cls)
 
     def __init__(
