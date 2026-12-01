@@ -111,7 +111,7 @@ class Driver:
         if screenshot_path.exists():
             shutil.rmtree(screenshot_path)
         screenshot_path.mkdir(parents=True)
-        if not self.send_json({"cmd": "start_vm"}):
+        if self.send_json({"cmd": "start_vm"}) is None:
             raise RuntimeError(ERR_START_VM)
         return 1
 
