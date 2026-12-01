@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import override
 
 from os_autoinst import log
-from os_autoinst.backend.qemu import OVMF_LOCATIONS
+from os_autoinst.backend.qemu_params import OVMF_LOCATIONS
 from os_autoinst.console.base import Console
 from os_autoinst.console.ssh_screen import SshScreen
 from os_autoinst.console.virsh_commands import MIN_CMD_OUTPUT_PARTS, VirshCommandMixin

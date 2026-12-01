@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # ruff: file-ignore[unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, no-self-use, private-member-access]
-from types import SimpleNamespace
-
 import pytest
-from os_autoinst.qemu import builder as builder_module
+from os_autoinst.backend.base import Backend
+from os_autoinst.backend.qemu import QemuBackend
 from os_autoinst.qemu import network
 from os_autoinst.qemu.builder import QemuBuilder, is_arm, is_ppc, is_riscv, is_s390x, is_x86
 
@@ -25,28 +24,13 @@ def test_architecture_helpers():
     assert not is_x86("aarch64")
 
 
-def test_builder(monkeypatch, tmp_path):  # ruff: ignore[too-many-statements]
+def test_builder():  # ruff: ignore[too-many-statements]
     builder = QemuBuilder()
     builder.static_param("S")
     builder.static_param("m", "1024")
-    assert builder.params == ["-S", "-m", "1024"]
-    variables = {
-        "ARCH": "x86_64",
-        "QEMUCPUS": 2,
-        "QEMURAM": 1024,
-        "QEMUMACHINE": "pc",
-        "QEMUCPU": "host",
-        "BOOTFROM": "d",
-        "VNC": 1,
-        "QEMU_APPEND": "version -M ?",
-        "QEMU_NO_KVM": True,
-        "QEMU_NO_FDC_SET": True,
-    }
-    builder.hw_args(variables)
-    assert "-machine" in builder.params
-    assert "order=d" in builder.params
-    assert "share=force-shared" in " ".join(builder.params)
-    assert "-version" in builder.params
+    builder.static_param()
+    builder.static_param("device", ["a", "b"])
+    assert builder.params == ["-S", "-m", "1024", "-", "-device", "a,b"]
     assert builder.cmdline()[0] == "qemu-kvm"
 
     numa = QemuBuilder()
@@ -54,40 +38,9 @@ def test_builder(monkeypatch, tmp_path):  # ruff: ignore[too-many-statements]
     assert "memory-backend-ram,size=513m,id=m0" in numa.params
     assert QemuBuilder().with_numa({}).params == []
 
-    tap = QemuBuilder()
-    tap.with_network({
-        "NICTYPE": "tap",
-        "NICMODEL": "virtio-net",
-        "NICMAC": "52:54:00:12:34:56",
-        "WORKER_INSTANCE": 3,
-        "PXEBOOT": True,
-    })
-    assert any("ifname=tap2" in item for item in tap.params)
-    vde = QemuBuilder()
-    vde.with_network({"NICTYPE": "vde", "NICMODEL": "virtio-net", "VDE_SOCKETDIR": "/run/vde", "VDE_PORT": 3})
-    assert any("vde,id=qanet0" in item for item in vde.params)
-    with pytest.raises(ValueError, match="unknown NICTYPE"):
-        QemuBuilder().with_network({"NICTYPE": "bad", "NICMODEL": "x"})
-    offline = QemuBuilder().hw_args({
-        "ARCH": "x86_64",
-        "QEMUCPUS": 1,
-        "QEMURAM": 1,
-        "OFFLINE_SUT": True,
-        "QEMU_NO_KVM": True,
-    })
-    assert "none" in offline.params
-    assert QemuBuilder().with_network({"NICTYPE": "user", "NICMODEL": "x", "QEMU_ENABLE_SMBD": True}).params
-
-    boot = QemuBuilder()
-    boot.with_boot({"BOOTFROM": "d", "PXEBOOT": "once", "UEFI": True, "BOOT_MENU": True}, "x86_64")
-    assert "menu=on,splash-time=5000" in boot.params
-    assert QemuBuilder().with_boot({"BOOTFROM": "c", "BOOT_MENU": 0}, "aarch64").params == []
-    assert "order=c" in QemuBuilder().with_boot({"BOOTFROM": "c"}, "x86_64").params
-    assert "once=d" in QemuBuilder().with_boot({}, "x86_64").params
-    assert "n" in QemuBuilder().with_boot({"PXEBOOT": "n"}, "x86_64").params
-
     assert QemuBuilder().with_vnc(1).params[-1] == ":1,share=force-shared"
-    assert ":2,share=force-shared extra" in QemuBuilder().with_vnc(2, "extra").params
+    assert QemuBuilder().with_vnc(2, "extra").params[-1] == ":2,share=force-shared,extra"
+    assert QemuBuilder().with_vnc(3, "").params[-1] == ":3,share=force-shared"
     assert QemuBuilder().with_qmp().params
     pci = QemuBuilder().with_pci("pci.0")
     assert pci.proc.controller_conf.get_controller("pci.0").model == "pci-bridge"
@@ -97,27 +50,17 @@ def test_builder(monkeypatch, tmp_path):  # ruff: ignore[too-many-statements]
     )
     drive_builder = QemuBuilder().add_controller("virtio-scsi-pci", "scsi0").add_drive("hd0", "virtio-blk", "1G")
     assert any("scsi0" in item for item in drive_builder.cmdline())
-    with pytest.raises(ValueError, match="unknown/unsupported boot order"):
-        QemuBuilder().hw_args({"ARCH": "x86_64", "QEMUCPUS": 1, "QEMURAM": 1, "BOOTFROM": "bad", "QEMU_NO_KVM": True})
-    monkeypatch.setattr(builder_module, "os", SimpleNamespace(access=lambda *_args: True, R_OK=4))
-    kvm = QemuBuilder().hw_args({
-        "ARCH": "x86_64",
-        "QEMUCPUS": 1,
-        "QEMURAM": 1,
-        "QEMU_VIRTIO_RNG": 0,
-        "NICTYPE": "tap",
-        "NICMAC": "aa",
-    })
-    assert "-enable-kvm" in kvm.params
-    assert "rng-random,filename=/dev/urandom,id=rng0" not in kvm.params
-    assert (
-        QemuBuilder()
-        .hw_args({"ARCH": "x86_64", "QEMUCPUS": 1, "QEMURAM": 1, "BOOT_HDD_IMAGE": True, "QEMU_NO_KVM": True})
-        .bootfrom
-        == "disk"
-    )
+
     assert QemuBuilder()._bootfrom({"BOOTFROM": "disk"}) == "disk"
+    assert QemuBuilder()._bootfrom({"BOOTFROM": "cdrom"}) == "cdrom"
     assert QemuBuilder()._bootfrom({"BOOTFROM": "net"}) == "net"
+    assert not QemuBuilder()._bootfrom({})
+    hdd_only: dict[str, object] = {"BOOT_HDD_IMAGE": True}
+    assert QemuBuilder()._bootfrom(hdd_only) == "disk"
+    assert hdd_only["BOOTFROM"] == "c"
+    with pytest.raises(ValueError, match="unknown/unsupported boot order"):
+        QemuBuilder()._bootfrom({"BOOTFROM": "bad"})
+
     smp = QemuBuilder().with_smp({
         "QEMUCPUS": 2,
         "QEMUSOCKETS": 1,
@@ -126,11 +69,9 @@ def test_builder(monkeypatch, tmp_path):  # ruff: ignore[too-many-statements]
         "QEMUCORES": 1,
         "QEMUTHREADS": 1,
     })
-    assert any("sockets=1" in str(item) for item in smp.params)
-    pci_network = QemuBuilder().with_network({"NICTYPE": "user", "NICMODEL": "virtio-net", "NICPCIADDR": 3})
-    assert any("bus=pci.0 addr=0x3" in item for item in pci_network.params)
-    auto_menu = QemuBuilder().with_boot({"BOOTFROM": "c"}, "aarch64")
-    assert any("menu=on" in item for item in auto_menu.params)
+    assert "sockets=1" in smp.params[-1]
+    assert QemuBuilder().with_smp({"QEMUCPUS": 2}).params == ["-smp", "2"]
+    assert QemuBuilder().with_smp({}).params == ["-smp", ""]
 
 
 def test_network_helpers(monkeypatch):
@@ -146,6 +87,9 @@ def test_network_helpers(monkeypatch):
     assert offline["count"] == 0
     existing = network.network_settings({"TAPDEV": "tap0"})
     assert existing["tapdev"] == ["tap0"]
+    auto_tap = network.network_settings({"NICMAC": "a,b", "TAPDEV": "tap0"})
+    assert auto_tap["count"] == 2
+    assert auto_tap["tapdev"][1].startswith("tap")
 
     calls = []
     monkeypatch.setattr(network.osutils, "run", lambda *_args: (0, ""))
@@ -164,3 +108,8 @@ def test_network_helpers(monkeypatch):
     ):
         with pytest.raises(RuntimeError, match="error"):
             function(*args)
+
+
+def test_backend_delegates_to_qemu():
+    assert type(Backend({})) is Backend
+    assert isinstance(Backend({"BACKEND": "qemu"}), QemuBackend)

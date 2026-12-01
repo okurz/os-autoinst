@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import struct
 import time
 from collections import deque
 
@@ -77,6 +78,7 @@ class QmpClient:
         arguments: dict[str, object] | None = None,
         *,
         fatal: bool = False,
+        send_fd: int | None = None,
     ) -> dict[str, object]:
         """Send one QMP command and return its reply, queueing intermediate events."""
         if self.stream is None:
@@ -84,7 +86,12 @@ class QmpClient:
         message: dict[str, object] = {"execute": command}
         if arguments is not None:
             message["arguments"] = arguments
-        self.stream.write((json.dumps(message) + "\n").encode())
+        payload = (json.dumps(message) + "\n").encode()
+        if send_fd is not None and self.socket is not None:
+            ancdata = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("i", send_fd))]
+            self.socket.sendmsg([payload], ancdata)
+        else:
+            self.stream.write(payload)
         while True:
             reply = self._read_message()
             if "event" in reply:

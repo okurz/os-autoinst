@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import IO
 
 from os_autoinst import log
-from os_autoinst.console.serial_screen import SerialScreen, SshScreenError, SshTimeoutError, logged_type_string
+from os_autoinst.console.serial_terminal import SerialScreen, SshScreenError, SshTimeoutError, logged_type_string
 
 TYPE_STRING_TIMEOUT = 60.0
 LIBSSH2_ERROR_EAGAIN = -37

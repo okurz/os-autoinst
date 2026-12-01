@@ -4,11 +4,7 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 from os_autoinst import osutils
-from os_autoinst.qemu.network import network_settings
 from os_autoinst.qemu.proc import Proc
 
 
@@ -47,50 +43,15 @@ class QemuBuilder:
         """Create a builder around a QEMU process."""
         self.proc = Proc(qemu_bin, qemu_img_bin)
         self.params: list[str] = []
-        self.variables: dict[str, object] = {}
-        self.bootfrom = ""
 
-    def static_param(self, *args: object) -> QemuBuilder:
+    def static_param(self, *args: object, no_quotes: bool = False) -> QemuBuilder:
         """Append one plain QEMU parameter, mirroring Proc.static_param."""
-        if len(args) < _PARAM_WITH_VALUE:
+        if not args:
+            self.params.append("-")
+        elif len(args) < _PARAM_WITH_VALUE:
             self.params.append(f"-{args[0]}")
         else:
-            osutils.gen_params(self.params, str(args[0]), args[1], *args[2:])
-        return self
-
-    def hw_args(self, variables: dict[str, object]) -> QemuBuilder:
-        """Build the hardware arguments from os-autoinst variables."""
-        self.variables = variables
-        arch = str(variables.get("ARCH") or "")
-        self.bootfrom = self._bootfrom(variables)
-        variables.setdefault("NICMODEL", "virtio-net")
-        variables.setdefault("NICTYPE", "user")
-        if variables["NICTYPE"] == "user":
-            variables.setdefault("NICMAC", "52:54:00:12:34:56")
-        self.with_memory(variables.get("QEMURAM"))
-        self.with_machine(variables.get("QEMUMACHINE"))
-        self.with_cpu(variables.get("QEMUCPU"))
-        if variables.get("OFFLINE_SUT"):
-            self.static_param("net", "none")
-        self.with_network(variables)
-        if variables.get("QEMU_VIRTIO_RNG", 1):
-            rng = "virtio-rng" if is_s390x(arch) else "virtio-rng-pci"
-            self.static_param("object", "rng-random,filename=/dev/urandom,id=rng0")
-            self.static_param("device", f"{rng},rng=rng0")
-        self.static_param("smbios", variables.get("QEMU_SMBIOS"))
-        self.with_boot(variables, arch)
-        self.with_smp(variables)
-        self.with_numa(variables)
-        if os.access("/dev/kvm", os.R_OK) and not variables.get("QEMU_NO_KVM"):
-            self.static_param("enable-kvm")
-        self.static_param("no-shutdown")
-        if variables.get("VNC"):
-            self.with_vnc(variables["VNC"], variables.get("VNC_EXTRA_VARS"))
-        self.with_qmp()
-        self.static_param("S")
-        if variables.get("QEMU_APPEND"):
-            for option in str(variables["QEMU_APPEND"]).split(" -"):
-                self.static_param(*option.split(" "))
+            osutils.gen_params(self.params, str(args[0]), args[1], *args[2:], no_quotes=no_quotes)
         return self
 
     @staticmethod
@@ -112,24 +73,10 @@ class QemuBuilder:
             raise ValueError(msg)
         return ""
 
-    def with_memory(self, memory: object) -> QemuBuilder:
-        """Add the memory size."""
-        self.static_param("m", memory)
-        return self
-
-    def with_machine(self, machine: object) -> QemuBuilder:
-        """Add the machine type."""
-        self.static_param("machine", machine)
-        return self
-
-    def with_cpu(self, cpu: object) -> QemuBuilder:
-        """Add the CPU model."""
-        self.static_param("cpu", cpu)
-        return self
-
     def with_smp(self, variables: dict[str, object]) -> QemuBuilder:
-        """Add the SMP topology."""
-        smp: list[object] = [variables.get("QEMUCPUS")]
+        """Add the SMP topology, keeping an unset CPU count as Perl's empty value."""
+        cpus = variables.get("QEMUCPUS")
+        smp: list[object] = ["" if cpus is None else cpus]
         for key, name in (
             ("QEMUSOCKETS", "sockets"),
             ("QEMUDIES", "dies"),
@@ -156,66 +103,13 @@ class QemuBuilder:
             self.static_param("numa", [f"node,nodeid={index},memdev=m{index},cpus={index}"])
         return self
 
-    def with_network(self, variables: dict[str, object]) -> QemuBuilder:
-        """Add netdev and NIC arguments for every configured network."""
-        settings = network_settings(variables)
-        nictype = variables["NICTYPE"]
-        for index in range(settings["count"]):
-            if nictype == "user":
-                options = variables.get("NICTYPE_USER_OPTIONS") or ""
-                suffix = f",{options}" if options else ""
-                if variables.get("QEMU_ENABLE_SMBD"):
-                    suffix += f",smb={Path(variables.get('BASEDIR', 'raid')).parent}"
-                self.static_param("netdev", [f"user,id=qanet{index}{suffix}"])
-            elif nictype == "tap":
-                netdev = (
-                    f"tap,id=qanet{index},ifname={settings['tapdev'][index]},"
-                    f"script={settings['tapscript'][index]},downscript={settings['tapdownscript'][index]}"
-                )
-                self.static_param("netdev", [netdev])
-            elif nictype == "vde":
-                netdev = (
-                    f"vde,id=qanet0,sock={variables.get('VDE_SOCKETDIR', '.')}/vde.ctl,port={variables.get('VDE_PORT')}"
-                )
-                self.static_param("netdev", [netdev])
-            else:
-                msg = f"unknown NICTYPE {nictype}\n"
-                raise ValueError(msg)
-            bootorder = f"bootindex={index + 1}" if variables.get("PXEBOOT") else ""
-            pci = ""
-            if variables.get("NICPCIADDR") and nictype == "user":
-                pci = f" bus=pci.0 addr=0x{variables['NICPCIADDR'] + index:x}"
-            self.static_param(
-                "device",
-                [f"{variables['NICMODEL']},netdev=qanet{index},mac={settings['nicmac'][index]}, {bootorder}{pci}"],
-            )
-        return self
-
-    def with_boot(self, variables: dict[str, object], arch: str) -> QemuBuilder:
-        """Add boot menu and boot order arguments."""
-        boot_args: list[str] = []
-        boot_menu = variables.get("BOOT_MENU")
-        if boot_menu is None and variables.get("BOOTFROM") and arch == "aarch64":
-            boot_menu = 1
-        if boot_menu:
-            boot_args.append(f"menu=on,splash-time={variables.get('BOOT_MENU_TIMEOUT', '5000')}")
-        supports_order = not variables.get("UEFI") and not (is_arm(arch) or is_s390x(arch) or is_riscv(arch))
-        if supports_order:
-            if variables.get("PXEBOOT"):
-                boot_args.append("once=n" if variables["PXEBOOT"] == "once" else "n")
-            elif variables.get("BOOTFROM"):
-                boot_args.append(f"order={variables['BOOTFROM']}")
-            else:
-                boot_args.append("once=d")
-        if boot_args:
-            self.static_param("boot", ",".join(boot_args))
-        return self
-
     def with_vnc(self, port: object, extra_vars: object = None) -> QemuBuilder:
-        """Add the VNC display."""
+        """Add the VNC display, comma-joining every whitespace-separated option like `qv`."""
         vncport = str(port) if ":" in str(port) else f":{port}"
-        extra = f" {extra_vars}" if extra_vars is not None else ""
-        self.static_param("vnc", [f"{vncport},share=force-shared{extra}"])
+        parts = [vncport, "share=force-shared"]
+        if extra_vars is not None:
+            parts.extend(str(extra_vars).split())
+        self.static_param("vnc", parts)
         return self
 
     def with_qmp(self, socket_path: str = "qmp_socket") -> QemuBuilder:
