@@ -314,7 +314,7 @@ package_gates() {
             style_gates || return 1
             compile_gate || return 1
             perl_tests "t/33-vagrant.t" || return 1
-            python_coverage_for "python/os_autoinst/backend/vagrant.py" t/94-vagrant.py
+            python_coverage_for "python/os_autoinst/backend/vagrant.py" t/101-vagrant.py
             ;;
         s4-null)
             style_gates || return 1
