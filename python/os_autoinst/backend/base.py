@@ -29,6 +29,20 @@ from os_autoinst.backend.screenshot import ScreenshotBackend
 from os_autoinst.backend.serial import SerialBackend
 from os_autoinst.console.registry import ConsoleRegistry
 
+# The backend process owns three responsibilities that would otherwise be
+# spread across the driver, the command server and the test API:
+# * dispatch one JSON command to a method with the same name, so the Perl
+#   command names stay the wire contract;
+# * keep the capture loop and the console registry alive for the whole run;
+# * answer the screen assertion commands from the scheduler.
+# Keeping the dispatch table implicit in method names means a missing command
+# fails loudly instead of being silently ignored. The assertion helpers below
+# deliberately mirror backend/baseclass.pm: the scheduler polls the same
+# command names and expects the same found/timeout fields, so the Python
+# backend can run the unchanged distribution without a translation layer.
+# The needle search uses the full reference image plus the area rectangle
+# because the Rust core scales the search window by the needle dimensions.
+
 _CURRENT = None
 MIN_MATCH_SIMILARITY = 0.5
 
