@@ -1,7 +1,7 @@
 # Copyright SUSE LLC
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init, shared-clock-mock]
+# ruff: file-ignore[private-member-access, unused-method-argument, undocumented-public-class, undocumented-public-method, undocumented-public-function, undocumented-public-init]
 from __future__ import annotations
 
 import struct
@@ -12,7 +12,6 @@ from vnc_helpers import make_vnc
 
 
 def test_key_mapping_and_event_encoding(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(vnc_input_module.time, "sleep", lambda _delay: None)
     client = make_vnc()
     client.map_and_send_key("a", None, 0.001)
     client.init_x11_keymap()
