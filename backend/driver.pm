@@ -79,6 +79,7 @@ sub extract_assets ($self, @args) { $self->{backend}->do_extract_assets(@args) }
 
 sub stop ($self) {
     return unless $self->{backend_process}->is_running;
+    my $pid = $self->{backend_process}->pid;
 
     $self->stop_backend() if $self->{backend_process}->channel_out;
     close $self->{backend_process}->channel_out if $self->{backend_process}->channel_out;
@@ -86,6 +87,15 @@ sub stop ($self) {
     $self->{backend_process}->channel_in(undef);
     $self->{backend_process}->channel_out(undef);
     $self->{backend_process}->stop;
+    $self->_forget_session_pid($pid);
+}
+
+sub _forget_session_pid ($self, $pid) {
+    return unless defined $pid;
+    my $session = $self->{backend_process}->session;
+    $session->unregister($pid);
+    my $collected = $session->collected_info;
+    @$collected = grep { $_->[0] != $pid } @$collected;
 }
 
 # new api

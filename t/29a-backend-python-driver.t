@@ -33,17 +33,37 @@ $bmwqemu::topdir = abs_path("$Bin/..");
 sub python_stub_code () {
     return <<'PYTHON';
 import os
+import signal
+import sys
 from os_autoinst import ipc
 command_pipe = int(os.environ["OS_AUTOINST_BACKEND_CMDPIPE"])
 response_pipe = int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"])
+stopping = False
+
+
+def _abort(signum, _frame):
+    sys.stderr.write(f"python_driver stub: signal {signum}\n")
+    sys.stderr.flush()
+    os._exit(128 + signum)
+
+
+for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(_sig, _abort)
 try:
     while True:
         command = ipc.read_json(command_pipe)
         if command is None:
+            if not stopping:
+                sys.stderr.write("python_driver stub: command pipe closed before stop_vm\n")
+                sys.stderr.flush()
             break
+        if command.get("cmd") == "stop_vm":
+            stopping = True
         ipc.send_json(response_pipe, {"rsp": 1, "json_cmd_token": command.get("json_cmd_token")})
-except (OSError, ConnectionError):
-    pass
+except BaseException as err:
+    sys.stderr.write(f"python_driver stub: {err!r}\n")
+    sys.stderr.flush()
+    raise
 PYTHON
 }
 
