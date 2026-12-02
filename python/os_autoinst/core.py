@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Typed ctypes binding for the Rust tinycv image core.
 
-The shared object is the S2a C ABI implemented by ``rust/os-autoinst-core``.
+The shared object is the plain C ABI implemented by ``rust/os-autoinst-core``.
 Only marshalling happens here; every operation and every pixel comes from the
 Rust core, so this module cannot drift from it.
 """
@@ -23,14 +23,6 @@ COORDINATES = 2
 _FUNCTIONS: dict[str, object] = {}
 
 
-class _Vector(ctypes.Structure):
-    _fields_ = [
-        ("start", ctypes.c_void_p),
-        ("finish", ctypes.c_void_p),
-        ("end_of_storage", ctypes.c_void_p),
-    ]
-
-
 def library_path() -> Path:
     """Return the configured core library path."""
     return Path(os.environ.get("OS_AUTOINST_CORE_LIB", DEFAULT_LIBRARY))
@@ -40,14 +32,14 @@ def load(path: Path | None = None) -> ctypes.CDLL:
     """Load the core library and declare the C ABI signatures."""
     library = ctypes.CDLL(str(path or library_path()))
     signatures = {
-        "_Z10image_readPKc": ([ctypes.c_char_p], ctypes.c_void_p),
-        "_Z11image_writePK5ImagePKc": ([ctypes.c_void_p, ctypes.c_char_p], ctypes.c_bool),
-        "_Z10image_xresP5Image": ([ctypes.c_void_p], ctypes.c_long),
-        "_Z10image_yresP5Image": ([ctypes.c_void_p], ctypes.c_long),
-        "_Z13image_destroyP5Image": ([ctypes.c_void_p], None),
-        "_Z16image_similarityP5ImageS0_": ([ctypes.c_void_p, ctypes.c_void_p], ctypes.c_double),
-        "_Z11image_scaleP5Imageii": ([ctypes.c_void_p, ctypes.c_int, ctypes.c_int], ctypes.c_void_p),
-        "_Z12image_searchP5ImageS0_lllllRd": (
+        "tinycv_image_read": ([ctypes.c_char_p], ctypes.c_void_p),
+        "tinycv_image_write": ([ctypes.c_void_p, ctypes.c_char_p], ctypes.c_int),
+        "tinycv_image_xres": ([ctypes.c_void_p], ctypes.c_long),
+        "tinycv_image_yres": ([ctypes.c_void_p], ctypes.c_long),
+        "tinycv_image_destroy": ([ctypes.c_void_p], None),
+        "tinycv_image_similarity": ([ctypes.c_void_p, ctypes.c_void_p], ctypes.c_double),
+        "tinycv_image_scale": ([ctypes.c_void_p, ctypes.c_int, ctypes.c_int], ctypes.c_void_p),
+        "tinycv_image_search": (
             [
                 ctypes.c_void_p,
                 ctypes.c_void_p,
@@ -57,8 +49,10 @@ def load(path: Path | None = None) -> ctypes.CDLL:
                 ctypes.c_long,
                 ctypes.c_long,
                 ctypes.POINTER(ctypes.c_double),
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_size_t),
             ],
-            _Vector,
+            None,
         ),
     }
     for name, (argument_types, result_type) in signatures.items():
@@ -109,7 +103,7 @@ class Image:
     @classmethod
     def read(cls, path: str | Path) -> Image | None:
         """Decode a PNG, PPM or JPEG file, or return None when it cannot be read."""
-        pointer = _call("_Z10image_readPKc", os.fsencode(path))
+        pointer = _call("tinycv_image_read", os.fsencode(path))
         return None if not pointer else cls(pointer)  # type: ignore[arg-type]
 
     @property
@@ -120,26 +114,28 @@ class Image:
     @property
     def width(self) -> int:
         """Pixel width."""
-        return int(_call("_Z10image_xresP5Image", self._pointer))  # type: ignore[arg-type]
+        return int(_call("tinycv_image_xres", self._pointer))  # type: ignore[arg-type]
 
     @property
     def height(self) -> int:
         """Pixel height."""
-        return int(_call("_Z10image_yresP5Image", self._pointer))  # type: ignore[arg-type]
+        return int(_call("tinycv_image_yres", self._pointer))  # type: ignore[arg-type]
 
     def write(self, path: str | Path) -> bool:
         """Encode to PNG or PPM, chosen by extension."""
-        return bool(_call("_Z11image_writePK5ImagePKc", self._pointer, os.fsencode(path)))
+        return _call("tinycv_image_write", self._pointer, os.fsencode(path)) == 1
 
     def scale(self, width: int, height: int) -> Image:
         """Return a scaled copy with the Rust core's OpenCV-compatible filter."""
-        return Image(_call("_Z11image_scaleP5Imageii", self._pointer, width, height))  # type: ignore[arg-type]
+        return Image(_call("tinycv_image_scale", self._pointer, width, height))  # type: ignore[arg-type]
 
     def search(self, needle: Image, roi: Rect, margin: int = 0) -> Match | None:
         """Search ``needle`` in this image; None means the core rejected the input."""
         similarity = ctypes.c_double(0.0)
-        found = _call(
-            "_Z12image_searchP5ImageS0_lllllRd",
+        found = (ctypes.c_int * COORDINATES)(0, 0)
+        count = ctypes.c_size_t(0)
+        _call(
+            "tinycv_image_search",
             self._pointer,
             needle._pointer,
             roi.x,
@@ -148,12 +144,12 @@ class Image:
             roi.height,
             margin,
             ctypes.byref(similarity),
+            found,
+            ctypes.byref(count),
         )
-        count = (found.finish - found.start) // ctypes.sizeof(ctypes.c_int) if found.start else 0  # type: ignore[attr-defined]
-        if count < COORDINATES:
+        if count.value < COORDINATES:
             return None
-        values = ctypes.cast(found.start, ctypes.POINTER(ctypes.c_int))  # type: ignore[attr-defined]
-        return Match(values[0], values[1], similarity.value)
+        return Match(found[0], found[1], similarity.value)
 
     def ppm_data(self) -> bytes:
         """Return the image encoded as binary PPM."""
@@ -168,13 +164,13 @@ class Image:
 
     def similarity(self, other: Image) -> int:
         """Return the tinycv similarity score against another image."""
-        return int(_call("_Z16image_similarityP5ImageS0_", self._pointer, other._pointer))
+        return int(_call("tinycv_image_similarity", self._pointer, other._pointer))
 
     def close(self) -> None:
         """Release the core image; safe on a half-built or already closed object."""
         pointer = getattr(self, "_pointer", 0)
         if pointer:
-            _call("_Z13image_destroyP5Image", pointer)
+            _call("tinycv_image_destroy", pointer)
             self._pointer = 0
 
     def __enter__(self) -> Self:

@@ -1,5 +1,8 @@
-project(ppmclibs CXX)
+project(ppmclibs C)
 cmake_minimum_required(VERSION 3.17.0)
+
+# The XS shim is plain C and only marshals Perl values to the Rust core's
+# `extern "C"` ABI; the image operations themselves live in rust/os-autoinst-core.
 
 # find perl
 find_program(PERL_PATH perl)
@@ -61,7 +64,7 @@ if (NOT PERL_TYPEMAP)
     message(FATAL_ERROR "Unable to find ExtUtils/typemap within ${PERL_INCLUDE_PATHS}.")
 endif()
 
-# make rule for invoking xsubpp
+# make rule for invoking xsubpp (C output, no C++ preprocessor)
 find_program(XSUBPP_PATH xsubpp)
 if (NOT XSUBPP_PATH)
     message(FATAL_ERROR "Unable to find xsubpp.")
@@ -71,82 +74,52 @@ message(STATUS "xsubpp executable: ${XSUBPP_PATH}")
 # re-run CMake if the xsubpp binary changes
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${XSUBPP_PATH}")
 
-set(PREPROCESSED_XS_FILE "${CMAKE_CURRENT_BINARY_DIR}/tinycv-xs.cpp")
+set(PREPROCESSED_XS_FILE "${CMAKE_CURRENT_BINARY_DIR}/tinycv-xs.c")
 add_custom_command(
     COMMENT "Preprocessing Perl XS file"
-    COMMAND "${XSUBPP_PATH}" -C++
+    COMMAND "${XSUBPP_PATH}"
         -typemap "${PERL_TYPEMAP}"
         -typemap "${CMAKE_CURRENT_SOURCE_DIR}/typemap"
         "${CMAKE_CURRENT_SOURCE_DIR}/tinycv.xs"
         -output "${PREPROCESSED_XS_FILE}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tinycv.xs"
             "${PERL_TYPEMAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tinycv_c.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/typemap"
             "${XSUBPP_PATH}"
     OUTPUT "${PREPROCESSED_XS_FILE}"
 )
 
-# finally create the tinycv library
-add_library(tinycv_legacy SHARED
-    tinycv_legacy.cc
-    tinycv_ast2100.cc
-)
-target_link_libraries(tinycv_legacy PRIVATE opencv_core opencv_imgcodecs)
-target_include_directories(tinycv_legacy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(tinycv_legacy PRIVATE ${PRIVATE_COMPILE_OPTIONS} -fvisibility=hidden)
-target_link_options(tinycv_legacy PRIVATE "-Wl,-Bsymbolic")
-
-# implementation switch: one linked module, chosen at build time (a per-job switch cannot
-# change an already linked .so)
-set(OS_AUTOINST_IMPL_TINYCV "legacy" CACHE STRING "tinycv implementation: legacy (C++/OpenCV) or rust")
-set_property(CACHE OS_AUTOINST_IMPL_TINYCV PROPERTY STRINGS legacy rust)
-if (NOT OS_AUTOINST_IMPL_TINYCV MATCHES "^(legacy|rust)$")
-    message(FATAL_ERROR "Invalid OS_AUTOINST_IMPL_TINYCV: '${OS_AUTOINST_IMPL_TINYCV}'. Must be one of: legacy, rust")
+# the Rust core is a cdylib with a plain C ABI; cargo decides what to rebuild
+find_program(CARGO_PATH cargo)
+if (NOT CARGO_PATH)
+    message(FATAL_ERROR "Unable to find cargo for the tinycv image core.")
 endif ()
-message(STATUS "tinycv implementation: ${OS_AUTOINST_IMPL_TINYCV}")
+set(rust_target_dir "${CMAKE_CURRENT_SOURCE_DIR}/../rust/target")
+set(rust_core_lib "${rust_target_dir}/release/libos_autoinst_core.so")
+add_custom_target(rust-image-core ALL
+    COMMENT "Building Rust tinycv image core"
+    COMMAND "${CARGO_PATH}" build --release --offline -p os-autoinst-core
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../rust"
+    BYPRODUCTS "${rust_core_lib}"
+)
 
 add_library(tinycv MODULE
-    tinycv.h
+    tinycv_c.h
     "${PREPROCESSED_XS_FILE}"
 )
-
-if (OS_AUTOINST_IMPL_TINYCV STREQUAL "legacy")
-    target_sources(tinycv PRIVATE tinycv_ast2100.cc tinycv_impl.cc)
-    target_link_libraries(tinycv PRIVATE opencv_core opencv_imgcodecs)
-else ()
-    # Rust cdylib exporting the tinycv C ABI symbols (including the Itanium-mangled names
-    # tinycv.xs calls); tinycv.xs itself stays unmodified.
-    find_program(CARGO_PATH cargo)
-    if (NOT CARGO_PATH)
-        message(FATAL_ERROR "Unable to find cargo for OS_AUTOINST_IMPL_TINYCV=rust.")
-    endif ()
-    set(rust_target_dir "${CMAKE_CURRENT_SOURCE_DIR}/../rust/target")
-    set(rust_core_lib "${rust_target_dir}/release/libos_autoinst_core.so")
-    # cargo decides what to rebuild, so the step runs on every build instead of
-    # mirroring the Rust dependency graph in CMake
-    add_custom_target(rust-image-core ALL
-        COMMENT "Building Rust tinycv image core"
-        COMMAND "${CARGO_PATH}" build --release --offline
-                --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/../rust/Cargo.toml"
-                -p os-autoinst-core
-        BYPRODUCTS "${rust_core_lib}"
-    )
-    add_dependencies(tinycv rust-image-core)
-    # build.rs of the Rust core links this shim, so it has to exist first
-    add_dependencies(rust-image-core tinycv_legacy)
-    target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
-    set_target_properties(tinycv PROPERTIES BUILD_RPATH "${rust_target_dir}/release;${CMAKE_CURRENT_BINARY_DIR}")
-endif ()
-
+add_dependencies(tinycv rust-image-core)
+set_source_files_properties("${PREPROCESSED_XS_FILE}" PROPERTIES LANGUAGE C)
+target_link_libraries(tinycv PRIVATE "${rust_core_lib}")
 target_include_directories(tinycv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PERL_INCLUDE_DIRECTORY}")
 target_compile_definitions(tinycv PRIVATE "-DVERSION=\"1.0\"" "-DXS_VERSION=\"1.0\"" "-D_LARGEFILE_SOURCE" "-D_FILE_OFFSET_BITS=64" "-DDETECTED_PERL_VERSION=\"${PERL_VERSION}\"")
-target_compile_options(tinycv PRIVATE ${PRIVATE_COMPILE_OPTIONS})
-if (ENABLE_WARNINGS AND (CMAKE_CXX_COMPILER_ID MATCHES ".*Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
-    # disable certain warnings in the XS file as it is generated by xsubpp (and hence we have no way of fixing these)
-    set_source_files_properties("${PREPROCESSED_XS_FILE}" PROPERTIES COMPILE_OPTIONS "-Wno-old-style-cast;-Wno-sign-conversion;-Wno-conversion")
-endif ()
-set_target_properties(tinycv PROPERTIES PREFIX "") # remove lib prefix (library is *not* supposed to be called libtinycv.so)
+set_target_properties(tinycv PROPERTIES
+    PREFIX ""
+    BUILD_RPATH "${rust_target_dir}/release"
+    INSTALL_RPATH "$ORIGIN"
+) # remove lib prefix (library is *not* supposed to be called libtinycv.so)
 
 # install the native library and Perl code
 install(TARGETS tinycv LIBRARY DESTINATION "${PERL_INSTALL_VENDORARCH}/auto/tinycv")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tinycv.pm" DESTINATION "${PERL_INSTALL_VENDORARCH}")
+install(FILES "${rust_core_lib}" DESTINATION "${PERL_INSTALL_VENDORARCH}/auto/tinycv")

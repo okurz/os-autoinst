@@ -122,6 +122,18 @@ impl VncInfo {
     }
 
     /// A pixel for ZRLE composite encodings, which ignores `true_colour` for 1 bpp.
+    /// Bounds-checked `read_cpixel`: `None` when the stream ends mid-pixel.
+    pub fn read_cpixel_checked(&self, data: &[u8], offset: &mut usize) -> Option<[u8; 3]> {
+        let length = match self.bytes_per_pixel {
+            1 => 1,
+            2 => 2,
+            _ => 3,
+        };
+        let end = offset.checked_add(length)?;
+        data.get(*offset..end)?;
+        Some(self.read_cpixel(data, offset))
+    }
+
     pub fn read_cpixel(&self, data: &[u8], offset: &mut usize) -> [u8; 3] {
         match self.bytes_per_pixel {
             1 => {
@@ -235,70 +247,132 @@ pub fn map_raw_data_uyvy(image: &mut Image, data: &[u8]) {
     }
 }
 
-/// ZRLE tiles as described in RFB 3.8; returns the bytes consumed.
+/// Bounds-checked reader over a ZRLE stream.
+struct Cursor<'a> {
+    data: &'a [u8],
+    offset: usize,
+}
+
+impl Cursor<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let value = *self.data.get(self.offset)?;
+        self.offset += 1;
+        Some(value)
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.data.get(self.offset).copied()
+    }
+
+    fn cpixel(&mut self, info: &VncInfo) -> Option<[u8; 3]> {
+        info.read_cpixel_checked(self.data, &mut self.offset)
+    }
+}
+
+/// Why a ZRLE update was rejected: the wire rectangle is unusable, or the
+/// stream ended before the rectangle was full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZrleError {
+    Geometry,
+    Truncated,
+}
+
+/// Largest framebuffer a ZRLE update may grow to; no VNC server needs more and
+/// this keeps a hostile rectangle from requesting gigabytes.
+const ZRLE_MAX_PIXELS: usize = 16 * 1024 * 1024;
+
+/// How far a single rect may exceed the framebuffer while the client learns the
+/// new size. The legacy growth cases (2x2 -> 8x8 and 2x2 -> 70x2) stay below it.
+const ZRLE_MAX_GROWTH: usize = 4096;
+
+fn zrle_canvas_size(image: &Image, right: usize, bottom: usize) -> Option<(usize, usize)> {
+    if right > image.width + ZRLE_MAX_GROWTH || bottom > image.height + ZRLE_MAX_GROWTH {
+        return None;
+    }
+    let width = right.max(image.width);
+    let height = bottom.max(image.height);
+    width
+        .checked_mul(height)
+        .filter(|pixels| *pixels <= ZRLE_MAX_PIXELS)
+        .map(|_| (width, height))
+}
+
+/// ZRLE tiles as described in RFB 3.8; returns the bytes consumed. The
+/// destination image is only replaced after a complete decode.
 pub fn map_raw_data_zrle(
     image: &mut Image,
-    mut x: i64,
-    mut y: i64,
-    mut w: i64,
-    mut h: i64,
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
     info: &VncInfo,
     data: &[u8],
-) -> i64 {
-    let mut offset = 0usize;
-    let orig_w = w;
-    let orig_x = x;
-    let max_x = (x + w).max(image.width as i64);
-    let max_y = (y + h).max(image.height as i64);
-    if (image.width as i64) < max_x || (image.height as i64) < max_y {
-        *image = Image::new(max_x as usize, max_y as usize);
+) -> Result<i64, ZrleError> {
+    if x < 0 || y < 0 || w < 0 || h < 0 {
+        return Err(ZrleError::Geometry);
     }
-    while h > 0 {
-        w = orig_w;
-        x = orig_x;
-        while w > 0 {
-            let sub_encoding = data[offset];
-            offset += 1;
-            let tile_width = w.min(64);
-            let tile_height = h.min(64);
-            let (tx, ty) = (x as usize, y as usize);
+    let right = usize::try_from(x.checked_add(w).ok_or(ZrleError::Geometry)?)
+        .map_err(|_| ZrleError::Geometry)?;
+    let bottom = usize::try_from(y.checked_add(h).ok_or(ZrleError::Geometry)?)
+        .map_err(|_| ZrleError::Geometry)?;
+    let (canvas_width, canvas_height) =
+        zrle_canvas_size(image, right, bottom).ok_or(ZrleError::Geometry)?;
+    let mut canvas = if canvas_width > image.width || canvas_height > image.height {
+        Image::new(canvas_width, canvas_height)
+    } else {
+        Image::from_raw(image.width, image.height, image.bgr.clone())
+    };
+    let mut cursor = Cursor { data, offset: 0 };
+    let mut cursor_y = y;
+    let mut remaining_h = h;
+    while remaining_h > 0 {
+        let mut cursor_x = x;
+        let mut remaining_w = w;
+        while remaining_w > 0 {
+            let sub_encoding = cursor.byte().ok_or(ZrleError::Truncated)?;
+            let tile_width = remaining_w.min(64);
+            let tile_height = remaining_h.min(64);
+            let (tx, ty) = (cursor_x as usize, cursor_y as usize);
             let (tw, th) = (tile_width as usize, tile_height as usize);
 
             if sub_encoding == 1 {
-                let colour = info.read_cpixel(data, &mut offset);
+                let colour = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                 for j in 0..th {
                     for i in 0..tw {
-                        image.set(tx + i, ty + j, colour);
+                        canvas.set(tx + i, ty + j, colour);
                     }
                 }
             } else if sub_encoding == 0 {
                 for j in 0..th {
                     for i in 0..tw {
-                        let colour = info.read_cpixel(data, &mut offset);
-                        image.set(tx + i, ty + j, colour);
+                        let colour = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
+                        canvas.set(tx + i, ty + j, colour);
                     }
                 }
             } else if sub_encoding == 128 {
                 let mut j = 0;
                 let mut i = 0;
                 while j < th {
-                    let colour = info.read_cpixel(data, &mut offset);
+                    let colour = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                     let mut length = 1i64;
-                    while data[offset] == 0xff {
-                        length += i64::from(data[offset]);
-                        offset += 1;
-                    }
-                    length += i64::from(data[offset]);
-                    offset += 1;
-                    while j < th && length > 0 {
-                        image.set(tx + i, ty + j, colour);
-                        length -= 1;
-                        i += 1;
-                        if i >= tw {
-                            i = 0;
-                            j += 1;
+                    loop {
+                        let run = cursor.byte().ok_or(ZrleError::Truncated)?;
+                        length += i64::from(run);
+                        if run != 0xff {
+                            break;
                         }
                     }
+                    advance_run(
+                        &mut length,
+                        &mut i,
+                        &mut j,
+                        tw,
+                        th,
+                        &mut canvas,
+                        tx,
+                        ty,
+                        colour,
+                    );
                 }
             } else {
                 let palette_size;
@@ -318,61 +392,88 @@ pub fn map_raw_data_zrle(
 
                 let mut palette = [[0u8; 3]; 128];
                 for slot in palette.iter_mut().take(palette_size) {
-                    *slot = info.read_cpixel(data, &mut offset);
+                    *slot = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                 }
                 if palette_bpp == 8 {
                     let mut j = 0;
                     let mut i = 0;
                     while j < th {
-                        let palette_index = (data[offset] & 0x7f) as usize;
-                        let colour = palette[palette_index];
+                        let index_byte = cursor.byte().ok_or(ZrleError::Truncated)?;
+                        let colour = palette[usize::from(index_byte & 0x7f)];
                         let mut length = 1i64;
-                        if data[offset] & 0x80 != 0 {
-                            offset += 1;
-                            while data[offset] == 0xff {
-                                length += i64::from(data[offset]);
-                                offset += 1;
-                            }
-                            length += i64::from(data[offset]);
-                        }
-                        offset += 1;
-                        while j < th && length > 0 {
-                            image.set(tx + i, ty + j, colour);
-                            length -= 1;
-                            i += 1;
-                            if i >= tw {
-                                i = 0;
-                                j += 1;
+                        if index_byte & 0x80 != 0 {
+                            loop {
+                                let run = cursor.byte().ok_or(ZrleError::Truncated)?;
+                                length += i64::from(run);
+                                if run != 0xff {
+                                    break;
+                                }
                             }
                         }
+                        advance_run(
+                            &mut length,
+                            &mut i,
+                            &mut j,
+                            tw,
+                            th,
+                            &mut canvas,
+                            tx,
+                            ty,
+                            colour,
+                        );
                     }
                 } else {
                     let mask = (1u8 << palette_bpp) - 1;
                     for j in 0..th {
                         let mut shift = 8 - palette_bpp;
                         for i in 0..tw {
-                            let colour = palette[usize::from((data[offset] >> shift) & mask)];
-                            image.set(tx + i, ty + j, colour);
+                            let current = cursor.peek().ok_or(ZrleError::Truncated)?;
+                            let colour = palette[usize::from((current >> shift) & mask)];
+                            canvas.set(tx + i, ty + j, colour);
                             if shift < palette_bpp {
                                 shift = 8 - palette_bpp;
-                                offset += 1;
+                                let _ = cursor.byte().ok_or(ZrleError::Truncated)?;
                             } else {
                                 shift -= palette_bpp;
                             }
                         }
                         if shift < 8 - palette_bpp {
-                            offset += 1;
+                            let _ = cursor.byte().ok_or(ZrleError::Truncated)?;
                         }
                     }
                 }
             }
-            w -= 64;
-            x += 64;
+            remaining_w -= 64;
+            cursor_x += 64;
         }
-        h -= 64;
-        y += 64;
+        remaining_h -= 64;
+        cursor_y += 64;
     }
-    offset as i64
+    *image = canvas;
+    Ok(cursor.offset as i64)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_run(
+    length: &mut i64,
+    i: &mut usize,
+    j: &mut usize,
+    tw: usize,
+    th: usize,
+    canvas: &mut Image,
+    tx: usize,
+    ty: usize,
+    colour: [u8; 3],
+) {
+    while *j < th && *length > 0 {
+        canvas.set(tx + *i, ty + *j, colour);
+        *length -= 1;
+        *i += 1;
+        if *i >= tw {
+            *i = 0;
+            *j += 1;
+        }
+    }
 }
 
 const _: () = assert!(CHANNELS == 3);

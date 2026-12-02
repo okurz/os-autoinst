@@ -78,13 +78,6 @@ def test_read_and_dimensions() -> None:
                 assert (decoded.width, decoded.height) == (63, 64)
 
 
-def test_ppm_data_and_similarity() -> None:
-    """The in-memory PPM encoder and the similarity score match the file path."""
-    with core.Image.read(NEEDLE) as needle:
-        assert needle.ppm_data() == ppm_bytes(needle)
-        assert needle.similarity(needle) == 1_000_000
-
-
 def test_ppm_data_returns_empty_when_encoding_fails(monkeypatch) -> None:
     """A failed image write returns no PPM bytes."""
     with core.Image.read(NEEDLE) as needle:
@@ -95,7 +88,7 @@ def test_ppm_data_returns_empty_when_encoding_fails(monkeypatch) -> None:
 def test_write_unsupported_extension() -> None:
     """An encoder the migration does not keep reports failure."""
     with core.Image.read(NEEDLE) as needle, tempfile.TemporaryDirectory() as directory:
-        assert not needle.write(Path(directory) / "image.bmp")
+        assert not needle.write(Path(directory) / "image.gif")
 
 
 def test_scale_matches_the_corpus() -> None:
@@ -134,6 +127,16 @@ def test_search_rejects_empty_images() -> None:
         assert scene.search(empty, core.Rect(0, 0, 1, 1), 0) is None
         empty.close()
         empty.close()
+
+
+def test_ppm_data_and_similarity() -> None:
+    """ppm_data matches the file encoder and a copy scores as identical."""
+    with core.Image.read(NEEDLE) as needle:
+        assert needle.ppm_data() == ppm_bytes(needle)
+        with needle.scale(63, 64) as copy:
+            assert copy.similarity(needle) == 1_000_000
+        with needle.scale(0, 0) as empty:
+            assert empty.ppm_data() == b""
 
 
 def test_png_roundtrip_is_lossless() -> None:
