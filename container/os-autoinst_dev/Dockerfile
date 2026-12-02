@@ -23,10 +23,10 @@ RUN zypper in -y -C \
        'pkgconfig(libpng)' \
        'pkgconfig(opencv4)' \
        'pkgconfig(sndfile)' \
-       'pkgconfig(theoraenc)' \
        ShellCheck \
        aspell-en \
        aspell-spell \
+       cargo \
        cmake \
        cpio \
        dejavu-fonts \
@@ -40,6 +40,7 @@ RUN zypper in -y -C \
        iputils \
        ipxe-bootimgs \
        jq \
+       libturbojpeg0 \
        ninja \
        openssh-clients \
        openssl \
@@ -48,6 +49,7 @@ RUN zypper in -y -C \
        procps \
        python3-Pillow-tk \
        python3-gitlint \
+       python3-paramiko \
        python3-pytest \
        python3-pytest-cov \
        python3-pytest-mock \
