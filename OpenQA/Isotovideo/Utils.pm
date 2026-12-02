@@ -304,7 +304,12 @@ sub checkout_wheels ($case_dir, $wheels_dir = undef) {
     foreach my $repo (@{$spec->{wheels}}) {
         $repo = "https://github.com/$repo.git" unless $repo =~ qr/^http/;
         if (my $clone = checkout_git_repo_and_branch($specfile, repo => $repo)) {
-            unshift @INC, "$clone/lib";
+            my $lib = "$clone/lib";
+            unshift @INC, $lib;
+            # The Python autotest child loads main.pm in its own Perl host, so the
+            # wheel path has to leave this process as environment and job variable.
+            $bmwqemu::vars{OS_AUTOINST_PERL_INCLUDE} = $ENV{PERL5LIB}
+              = join ':', $lib, grep { length } split /:/, ($ENV{PERL5LIB} // '');
         }
     }
     chdir $old_cwd;
