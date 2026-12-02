@@ -5,7 +5,10 @@
 from __future__ import annotations
 
 import textwrap
+from dataclasses import dataclass, field
 from pathlib import Path
+
+TESTAPI_SUBS = ("get_distribution", "set_distribution")
 
 TESTAPI_EXPORTS = (
     "get_realname",
@@ -16,8 +19,6 @@ TESTAPI_EXPORTS = (
     "set_password",
     "get_serialdev",
     "set_serialdev",
-    "get_distribution",
-    "set_distribution",
     "get_var",
     "get_required_var",
     "check_var",
@@ -122,53 +123,151 @@ MMAPI_EXPORTS = (
     "get_current_job_id",
 )
 
-FORWARDER_MODULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "testapi": (tuple(TESTAPI_EXPORTS), ("is_serial_terminal",)),
-    "autotest": (("loadtest",), ()),
-    "lockapi": (tuple(LOCKAPI_EXPORTS), ()),
-    "mmapi": (tuple(MMAPI_EXPORTS), ()),
-    "basetest": ((), ()),
-    "distribution": ((), ()),
-}
-
-MODULE_METHODS: dict[str, tuple[str, ...]] = {
-    "distribution": (
-        "init",
-        "add_console",
-        "get_console",
-        "is_applicable",
-        "set_expected_serial_failures",
-        "set_expected_autoinst_failures",
-    ),
-}
-
-MODULE_EXTRA = {
-    "distribution": (
-        "sub new ($class, @args) { my $self = bless {}, $class; $self->init if $self->can('init'); return $self; }\n"
-    ),
-    "testapi": (
-        "sub wait_screen_change : prototype(&@) {\n"
-        "    my ($code, $timeout, %args) = @_;\n"
-        "    $code->();\n"
-        "    _rpc('wait_screen_change', undef, $timeout, $args{similarity_level});\n"
-        "}\n"
-        "sub assert_screen_change : prototype(&@) {\n"
-        "    my ($code, $timeout, %args) = @_;\n"
-        "    $code->();\n"
-        "    _rpc('assert_screen_change', undef, $timeout, $args{similarity_level});\n"
-        "}\n"
-        "sub set_realname ($new) { _rpc('set_realname', $new); $realname = $new; }\n"
-        "sub set_username ($new) { _rpc('set_username', $new); $username = $new; }\n"
-        "sub set_password ($new) { _rpc('set_password', $new); $password = $new; }\n"
-        "sub set_serialdev ($new) { _rpc('set_serialdev', $new); $serialdev = $new; }\n"
-    ),
-}
-
-TESTAPI_VARIABLES = (
-    "\nour $realname;\nour $username;\nour $password;\nour $serialdev;\nour %cmd;\nour $distri;\n"
-    "use constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"
+OSUTILS_EXPORTS = (
+    "dd_gen_params",
+    "find_bin",
+    "gen_params",
+    "qv",
+    "quote",
+    "runcmd",
+    "runcmd_out",
+    "run",
+    "run_diag",
+    "attempt",
+    "port_details",
 )
-TESTAPI_EXPORT_VARIABLES = ("$realname", "$username", "$password", "$serialdev", "%cmd")
+
+NEEDLE_EXPORTS = (
+    "init",
+    "default_needles_dir",
+    "needles_dir",
+    "set_needles_dir",
+    "tags",
+    "all",
+    "clean_image_cache",
+    "image_cache_size",
+    "is_click_point_valid",
+)
+
+
+@dataclass(frozen=True)
+class ModuleSpec:
+    """One Perl module generated from its Python counterpart.
+
+    ``variables`` lists package variables the Python side owns, as ``(sigil, name)`` pairs.
+    Each one is exposed twice: as ``get_<name>``/``set_<name>`` accessors and as a tied
+    variable under its original name, so existing ``$module::name`` code keeps working
+    against the live Python value instead of a copy.
+    """
+
+    exports: tuple[str, ...] = ()
+    export_ok: tuple[str, ...] = ()
+    export_vars: tuple[str, ...] = ()
+    subs: tuple[str, ...] = ()
+    methods: tuple[str, ...] = ()
+    variables: tuple[tuple[str, str], ...] = ()
+    attributes: dict[str, str] = field(default_factory=dict)
+    attributes_module: str = ""
+    callbacks: frozenset[str] = frozenset()
+    object_methods: frozenset[str] = frozenset()
+    aliases: dict[str, str] = field(default_factory=dict)
+    in_place: frozenset[str] = frozenset()
+    named_tail: frozenset[str] = frozenset()
+    block_form: frozenset[str] = frozenset()
+    positional_only: bool = False
+    accessors: bool = True
+    prelude: str = ""
+    list_returns: frozenset[str] = frozenset()
+    extra: str = ""
+
+
+FORWARDER_MODULES: dict[str, ModuleSpec] = {
+    "testapi": ModuleSpec(
+        exports=TESTAPI_EXPORTS,
+        subs=(*TESTAPI_EXPORTS, *TESTAPI_SUBS, "is_serial_terminal"),
+        export_ok=("is_serial_terminal",),
+        export_vars=("$realname", "$username", "$password", "$serialdev", "%cmd"),
+        variables=(("$", "realname"), ("$", "username"), ("$", "password"), ("$", "serialdev"), ("%", "cmd")),
+        attributes_module="testapi_vars",
+        attributes={
+            "realname": "_realname",
+            "username": "_username",
+            "password": "_password",
+            "serialdev": "_serialdev",
+        },
+        accessors=False,
+        block_form=frozenset({"wait_screen_change", "assert_screen_change"}),
+        extra=(
+            "sub wait_screen_change : prototype(&@) {\n"
+            "    my ($code, $timeout, %args) = @_;\n"
+            "    $code->();\n"
+            "    _rpc('wait_screen_change', undef, $timeout, $args{similarity_level});\n"
+            "}\n"
+            "sub assert_screen_change : prototype(&@) {\n"
+            "    my ($code, $timeout, %args) = @_;\n"
+            "    $code->();\n"
+            "    _rpc('assert_screen_change', undef, $timeout, $args{similarity_level});\n"
+            "}\n"
+        ),
+        prelude=("\nour $distri;\n\nuse constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"),
+    ),
+    "autotest": ModuleSpec(
+        export_ok=("loadtest", "query_isotovideo", "$selected_console", "$last_milestone_console"),
+        subs=("loadtest", "query_isotovideo"),
+        variables=(("$", "selected_console"), ("$", "last_milestone_console")),
+    ),
+    "lockapi": ModuleSpec(exports=LOCKAPI_EXPORTS),
+    "mmapi": ModuleSpec(exports=MMAPI_EXPORTS),
+    "basetest": ModuleSpec(),
+    "distribution": ModuleSpec(
+        methods=(
+            "init",
+            "add_console",
+            "get_console",
+            "is_applicable",
+            "set_expected_serial_failures",
+            "set_expected_autoinst_failures",
+        ),
+        extra=(
+            "sub new ($class, @args) { my $self = bless {}, $class; $self->init if $self->can('init');"
+            " return $self; }\n"
+        ),
+    ),
+    "osutils": ModuleSpec(
+        export_ok=OSUTILS_EXPORTS,
+        subs=(*OSUTILS_EXPORTS, "wait_attempt"),
+        positional_only=True,
+        list_returns=frozenset({"qv", "run", "runcmd_out"}),
+        in_place=frozenset({"gen_params", "dd_gen_params"}),
+        named_tail=frozenset({"gen_params"}),
+    ),
+    "needle": ModuleSpec(
+        subs=NEEDLE_EXPORTS,
+        positional_only=True,
+        variables=(("%", "needles"), ("%", "tags"), ("$", "cleanuphandler")),
+        callbacks=frozenset({"cleanuphandler"}),
+        object_methods=frozenset({"has_tag", "has_property", "get_property_value", "unregister", "register"}),
+        aliases={"tags": "tags_search", "all": "all_needles"},
+        extra="sub new ($class, @args) { _rpc('Needle', @args) }\n",
+        list_returns=frozenset({"all"}),
+    ),
+}
+
+OBJECT_METHODS: dict[str, frozenset[str]] = {
+    module: spec.object_methods for module, spec in FORWARDER_MODULES.items() if spec.object_methods
+}
+
+VARIABLES: dict[str, tuple[str, ...]] = {
+    module: tuple(name for _sigil, name in spec.variables) for module, spec in FORWARDER_MODULES.items()
+}
+
+VARIABLE_ATTRIBUTES: dict[str, dict[str, str]] = {
+    module: spec.attributes for module, spec in FORWARDER_MODULES.items() if spec.attributes
+}
+
+VARIABLE_MODULE: dict[str, str] = {
+    module: spec.attributes_module for module, spec in FORWARDER_MODULES.items() if spec.attributes_module
+}
 
 TEMPLATE = textwrap.dedent(
     """
@@ -180,71 +279,211 @@ TEMPLATE = textwrap.dedent(
     use feature 'signatures';
     use strict;
     use warnings;
-    {variables}
+    {prelude}{declarations}
     our @EXPORT = qw({exports});
     our @EXPORT_OK = qw({export_ok});
 
-    sub import ($class, @) {{
-        strict->import;
-        warnings->import;
+    sub import ($class, @args) {{
         my $caller = caller;
+        my @wanted = @args ? map {{ $_ eq ':DEFAULT' ? @EXPORT : $_ }} @args : @EXPORT;
+        my %exported = map {{ $_ => 1 }} (@EXPORT, @EXPORT_OK);
         no strict 'refs';
-        for (@EXPORT, @EXPORT_OK) {{
-            if (/^[\\$%]/) {{ (my $name = $_) =~ s/^[\\$%]//; *{{"${{caller}}::$name"}} = \\*{{"${{class}}::$name"}}; }}
-            else {{ *{{"${{caller}}::$_"}} = \\&{{"${{class}}::$_"}}; }}
+        for my $name (@wanted) {{
+            die qq{{"$name" is not exported by the $class module\\n}} unless $exported{{$name}};
+            (my $bare = $name) =~ s/^[\\$@%]//;
+            my $is_variable = $name =~ /^[\\$@%]/;
+            *{{"${{caller}}::$bare"}} = $is_variable ? \\*{{"${{class}}::$bare"}} : \\&{{"${{class}}::$bare"}};
         }}
-    {refresh}}}
+    }}
+
+    sub _wire ($value) {{
+        return {{callback => main::_register_callback($value)}} if ref $value eq 'CODE';
+        return [map {{ _wire($_) }} @$value] if ref $value eq 'ARRAY';
+        return {{map {{ $_ => _wire($value->{{$_}}) }} keys %$value}} if ref $value eq 'HASH';
+        return $value;
+    }}
 
     sub _rpc ($func, @args) {{
-        my $response = main::rpc_call('{module}', $func, \\@args);
+        my $response = main::rpc_call('{module}', $func, [map {{ _wire($_) }} @args]{named_suffix});
         die $response->{{error}} if ref $response eq 'HASH' && $response->{{error}};
-        return ref $response eq 'HASH' ? $response->{{ret}} : $response;
+        my $ret = ref $response eq 'HASH' ? $response->{{ret}} : $response;
+        {rpc_return}
     }}
-    {subs}
+
+    sub _rpc_named ($func, $positional, $named) {{
+        my $response = main::rpc_call('{module}', $func, [map {{ _wire($_) }} @$positional],
+            {{map {{ $_ => _wire($named->{{$_}}) }} keys %$named}});
+        die $response->{{error}} if ref $response eq 'HASH' && $response->{{error}};
+        my $ret = ref $response eq 'HASH' ? $response->{{ret}} : $response;
+        {rpc_return}
+    }}
+    {subs}{object_block}{tie_class}{tie_blocks}
     1;
     """
 ).lstrip()
 
-TESTAPI_REFRESH = """        $realname = _rpc('get_realname');
-        $username = _rpc('get_username');
-        $password = _rpc('get_password');
-        $serialdev = _rpc('get_serialdev');
-    """
+OBJECT_CLASS = """
+package __MODULE__::Object;
+
+our $AUTOLOAD;
+
+sub new ($class, $handle) { bless \\$handle, $class }
+sub DESTROY ($self) { }
+sub AUTOLOAD ($self, @args) {
+    my ($method) = $AUTOLOAD =~ /::([^:]+)$/;
+    return __MODULE__::_rpc('object_method', $$self, $method, @args);
+}
+"""
+
+OBJECT_HELPERS = (
+    "sub _object ($value) {\n"
+    "    return ref $value eq 'HASH' && exists $value->{handle}"
+    " ? __MODULE__::Object->new($value->{handle}) : $value;\n"
+    "}\n"
+    "sub _objects ($value) {\n"
+    "    return [map { _object($_) } @$value] if ref $value eq 'ARRAY';\n"
+    "    return _object($value);\n"
+    "}\n"
+)
+
+TIE_CLASS = """
+package __MODULE__::Variable;
+
+sub TIESCALAR ($class, $module, $name) { bless {module => $module, name => $name, kind => 'scalar'}, $class }
+sub TIEHASH ($class, $module, $name) { bless {module => $module, name => $name, kind => 'hash'}, $class }
+
+sub _fetch ($self, @args) {
+    my $ret = __MODULE__::_rpc($self->{kind} eq 'hash' ? 'get_variable_key' : 'get_variable', $self->{name}, @args);
+    return ref $ret eq 'HASH' && exists $ret->{callback} ? main::_lookup_callback($ret->{callback}) : $ret;
+}
+
+sub FETCH ($self, @args) { _fetch($self, @args) }
+sub STORE ($self, @args) {
+    my $value = pop @args;
+    my $previous = $self->{handle};
+    my $payload = __MODULE__::_wire($value);
+    $self->{handle} = ref $payload eq 'HASH' ? $payload->{callback} : undef;
+    __MODULE__::_rpc($self->{kind} eq 'hash' ? 'set_variable_key' : 'set_variable', $self->{name}, @args, $payload);
+    main::_release_callback($previous) if defined $previous && $previous != ($self->{handle} // -1);
+    return $value;
+}
+sub DELETE ($self, @args) { __MODULE__::_rpc('delete_variable_key', $self->{name}, @args) }
+sub EXISTS ($self, @args) { __MODULE__::_rpc('variable_exists_key', $self->{name}, @args) }
+sub CLEAR ($self) { __MODULE__::_rpc('variable_clear', $self->{name}) }
+sub SCALAR ($self) { __MODULE__::_rpc('variable_size', $self->{name}) }
+
+sub FIRSTKEY ($self) {
+    my $keys = __MODULE__::_rpc('variable_keys', $self->{name}) // [];
+    $self->{iter} = {map { $_ => 1 } @$keys};
+    return each %{$self->{iter}};
+}
+sub NEXTKEY ($self, $lastkey = undef) { scalar each %{$self->{iter}} }
+"""
 
 
-def _subs(exports: tuple[str, ...], export_ok: tuple[str, ...], methods: tuple[str, ...] = ()) -> str:
-    """Render one forwarding subroutine per exported name or distribution method."""
-    block_exports = {
-        "wait_screen_change",
-        "assert_screen_change",
-        "set_realname",
-        "set_username",
-        "set_password",
-        "set_serialdev",
-    }
-    subs = [
-        f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n"
-        for name in [*exports, *export_ok]
-        if name not in block_exports
-    ]
-    subs.extend(f"sub {name} ($self, @args) {{ _rpc('{name}', @args) }}\n" for name in methods)
-    return "".join(subs)
+CONVERT_CALLBACK = (
+    "my $ret = _rpc('get_variable', 'NAME'); "
+    "return ref $ret eq 'HASH' && exists $ret->{callback} ? main::_lookup_callback($ret->{callback}) : $ret"
+)
+
+
+def _accessor(name: str, sigil: str, callbacks: frozenset[str]) -> tuple[str, str]:
+    """Render the get_/set_ accessor pair for one package variable."""
+    if sigil == "%":
+        return (
+            f"sub get_{name} (@args) {{ _rpc('get_variable_key', '{name}', @args) }}\n",
+            f"sub set_{name} (@args) {{ _rpc('set_variable_key', '{name}', @args) }}\n",
+        )
+    if name in callbacks:
+        handle = f"my ${name}_handle;\n"
+        getter = f"sub get_{name} () {{ {CONVERT_CALLBACK.replace('NAME', name)} }}\n"
+        setter = (
+            f"{handle}sub set_{name} ($value) {{\n"
+            f"    my $payload = _wire($value);\n"
+            f"    my $previous = ${name}_handle;\n"
+            f"    ${name}_handle = ref $payload eq 'HASH' ? $payload->{{callback}} : undef;\n"
+            f"    _rpc('set_variable', '{name}', $payload);\n"
+            f"    main::_release_callback($previous) if defined $previous && $previous != (${name}_handle // -1);\n"
+            f"    return;\n"
+            f"}}\n"
+        )
+        return getter, setter
+    return f"sub get_{name} () {{ _rpc('get_variable', '{name}') }}\n", (
+        f"sub set_{name} ($value) {{ _rpc('set_variable', '{name}', $value) }}\n"
+    )
+
+
+def _accessors(variables: tuple[tuple[str, str], ...], callbacks: frozenset[str]) -> str:
+    """Render the get_/set_ accessor pairs for every declared package variable."""
+    return "".join("".join(_accessor(name, sigil, callbacks)) for sigil, name in variables)
+
+
+def _subs(spec: ModuleSpec) -> str:
+    """Render one forwarding subroutine per declared sub name, method or accessor."""
+    subs = []
+    for name in spec.subs or (*spec.exports, *spec.export_ok):
+        if name in spec.block_form:
+            continue
+        remote = spec.aliases.get(name, name)
+        call = f"_rpc('{remote}', @args)"
+        if name in spec.named_tail:
+            subs.append(
+                f"sub {name} ($params, $argument, $parameter = undef, %args) {{\n"
+                f"    my $ret = _rpc_named('{remote}', [$params, $argument, $parameter], {{%args}});\n"
+                f"    @$params = @{{$ret // []}};\n"
+                f"}}\n"
+            )
+            continue
+        if name in spec.in_place:
+            inner = call.replace("@args", "$params, @args")
+            subs.append(f"sub {name} ($params, @args) {{ @$params = @{{{inner} // []}}; return }}\n")
+            continue
+        if name in spec.list_returns:
+            subs.append(f"sub {name} (@args) {{ my $ret = {call}; return wantarray ? @{{$ret // []}} : $ret }}\n")
+        else:
+            subs.append(f"sub {name} (@args) {{ {call} }}\n")
+    subs.extend(f"sub {name} ($self, @args) {{ _rpc('{name}', @args) }}\n" for name in spec.methods)
+    accessors = _accessors(spec.variables, spec.callbacks) if spec.accessors else ""
+    return "".join(subs) + spec.extra + accessors
+
+
+def _declarations(variables: tuple[tuple[str, str], ...]) -> str:
+    """Render the ``our`` declarations for the tied package variables."""
+    if not variables:
+        return ""
+    return "\n" + "".join(f"our {sigil}{name};\n" for sigil, name in variables)
+
+
+def _tie_blocks(module: str, variables: tuple[tuple[str, str], ...]) -> str:
+    """Render the tie statements that bind the package variables to the Python values."""
+    if not variables:
+        return ""
+    ties = "".join(f"\ntie {sigil}{name}, '{module}::Variable', '{module}', '{name}';" for sigil, name in variables)
+    return "\n" + ties + "\n"
 
 
 def render(module: str) -> str:
     """Render the forwarder source for one module name."""
-    if module not in FORWARDER_MODULES:
+    spec = FORWARDER_MODULES.get(module)
+    if spec is None:
         message = f"no forwarder for module {module}"
         raise ValueError(message)
-    exports, export_ok = FORWARDER_MODULES[module]
-    export_variables = TESTAPI_EXPORT_VARIABLES if module == "testapi" else ()
     return TEMPLATE.format(
         module=module,
-        variables=TESTAPI_VARIABLES if module == "testapi" else "",
-        exports=" ".join((*exports, *export_variables)),
-        export_ok=" ".join(export_ok),
-        refresh=TESTAPI_REFRESH if module == "testapi" else "",
-        subs=_subs(exports, export_ok, MODULE_METHODS.get(module, ())) + MODULE_EXTRA.get(module, ""),
+        prelude=spec.prelude,
+        declarations=_declarations(spec.variables),
+        exports=" ".join([*spec.exports, *spec.export_vars]),
+        export_ok=" ".join(spec.export_ok),
+        named_suffix=", {}" if spec.positional_only else "",
+        subs=_subs(spec),
+        rpc_return="return _objects($ret);" if spec.object_methods else "return $ret;",
+        object_block=(
+            OBJECT_HELPERS.replace("__MODULE__", module) + OBJECT_CLASS.replace("__MODULE__", module)
+            if spec.object_methods
+            else ""
+        ),
+        tie_class=TIE_CLASS.replace("__MODULE__", module) if spec.variables else "",
+        tie_blocks=_tie_blocks(module, spec.variables),
     )
 
 

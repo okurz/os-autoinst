@@ -224,6 +224,12 @@ def test_start_qemu_defaults_follow_bmwqemu(tmp_path, monkeypatch):
     assert enabled.variables["VIRTIO_CONSOLE"] == 1
 
 
+def test_zero_ram_omits_the_memory_option_like_perl():
+    builder = QemuBuilder()
+    QemuBackend({"QEMURAM": 0})._add_base_hardware(builder)
+    assert "-m" not in builder.params
+
+
 def test_ppc_floppy_is_not_gated_by_qemu_no_fdc_set():
     backend = QemuBackend({"ARCH": "ppc64le", "QEMU_NO_FDC_SET": 1})
     builder = QemuBuilder()

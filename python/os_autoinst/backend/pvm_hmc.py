@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from os_autoinst import log
-from os_autoinst.backend.base import Backend
 from os_autoinst.backend.errors import BackendError
 from os_autoinst.backend.svirt_commands import CommandMixin
+from os_autoinst.backend.virt import VirtBackend
 from os_autoinst.console.serial_terminal import LIBSSH2_ERROR_EAGAIN
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ DEFAULT_USERNAME = "hscroot"
 SSH_SERIAL_READ_BUFFER_SIZE = 4096
 
 
-class PvmHmcBackend(CommandMixin, Backend):
+class PvmHmcBackend(CommandMixin, VirtBackend):
     """The HMC through an ssh tunnel with the powerhmc-ssh console as its only console."""
 
     def __init__(

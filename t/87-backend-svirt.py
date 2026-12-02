@@ -14,6 +14,7 @@ from os_autoinst.backend.svirt import (
     SERIAL_USER_TERMINAL_DEFAULT_PORT,
     SvirtBackend,
 )
+from os_autoinst.backend.virt import DEFAULT_QEMUCPUS, DEFAULT_QEMURAM
 from os_autoinst.console.registry import ConsoleRegistry
 from svirt_ssh_fakes import make_vars
 
@@ -35,8 +36,8 @@ def test_svirt_backend_constants_and_init():
         SvirtBackend({})
 
     backend = SvirtBackend(make_vars())
-    assert "QEMURAM" not in backend.variables
-    assert "QEMUCPUS" not in backend.variables
+    assert backend.variables["QEMURAM"] == DEFAULT_QEMURAM
+    assert backend.variables["QEMUCPUS"] == DEFAULT_QEMUCPUS
     assert backend.vmm_family == "kvm"
     assert not backend.is_hyperv
     assert not backend.is_vmware

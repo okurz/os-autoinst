@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from os_autoinst import log
-from os_autoinst.backend.base import Backend
 from os_autoinst.backend.errors import BackendError
 from os_autoinst.backend.svirt_commands import MASKED_ARG_VALUE, SERIAL_TERMINAL_LOG_PATH, CommandMixin
 from os_autoinst.backend.svirt_ssh import (
@@ -21,6 +20,7 @@ from os_autoinst.backend.svirt_ssh import (
     SshSession,
 )
 from os_autoinst.backend.svirt_vm import FREERDP_START_WAIT_S, MAX_FREERDP_ATTEMPTS, VmMixin
+from os_autoinst.backend.virt import VirtBackend
 
 if TYPE_CHECKING:
     from os_autoinst.console.registry import ConsoleRegistry
@@ -55,7 +55,7 @@ SERIAL_USER_TERMINAL_DEFAULT_PORT = 2
 SERIAL_USER_TERMINAL_DEFAULT_DEVICE = "console"
 
 
-class SvirtBackend(VmMixin, CommandMixin, Backend):
+class SvirtBackend(VmMixin, CommandMixin, VirtBackend):
     """Backend controlling libvirt (svirt) virtual machines over SSH."""
 
     def __init__(

@@ -33,6 +33,8 @@ RUNNER = textwrap.dedent(
     $sock->autoflush(1);
     my $coder = JSON::PP->new->allow_blessed;
 
+    require "$_.pm" for grep { length } split /,/, $ENV{OS_AUTOINST_PERL_HOST_FORWARDERS} // '';
+
     my %NAMED = map { $_ => 1 } qw(
       timeout no_wait max_interval wait_screen_change wait_still_screen similarity_level secret
       lf failok log_name public nocheck quiet output type_command proceed_on_failure check
@@ -71,19 +73,10 @@ RUNNER = textwrap.dedent(
         die "os-autoinst host disconnected\n";
     }
 
-    sub rpc_call ($module, $func, $args) {
-        my ($positional, $named) = _split_args(@$args);
-        my $payload = {cmd => 'call', module => $module, func => $func, args => $positional, named => $named};
-        if ($module eq 'testapi') {
-            no warnings 'once';
-            $payload->{scalars} = {
-                realname => $testapi::realname,
-                username => $testapi::username,
-                password => $testapi::password,
-                serialdev => $testapi::serialdev,
-            };
-        }
-        return _roundtrip($payload);
+    sub rpc_call ($module, $func, $args, $named = undef) {
+        my ($positional, $split_named) = defined $named ? ($args, $named) : _split_args(@$args);
+        return _roundtrip({cmd => 'call', module => $module, func => $func,
+                args => $positional, named => $split_named});
     }
 
     sub loadtest ($script, @args) {
@@ -92,6 +85,20 @@ RUNNER = textwrap.dedent(
     }
 
     my %loaded_modules;
+    my %callbacks;
+    my $next_callback = 0;
+
+    sub _register_callback ($code) {
+        $callbacks{++$next_callback} = $code;
+        return $next_callback;
+    }
+
+    sub _release_callback ($handle) { delete $callbacks{$handle} }
+
+    sub _lookup_callback ($handle) {
+        die "unknown callback handle $handle\n" unless $callbacks{$handle};
+        return $callbacks{$handle};
+    }
 
     sub _load_perl_module ($script) {
         return unless $script =~ m{\.pm$};
@@ -138,7 +145,7 @@ RUNNER = textwrap.dedent(
         my $ret;
         $run_args = $req->{run_args} if exists $req->{run_args};
         my $ok = eval {
-            if ($req->{cmd} ne 'load_main' && $req->{script}) {
+            if ($req->{cmd} ne 'load_main' && $req->{class} && $req->{script}) {
                 my $name = $req->{class};
                 my $loaded = eval "package $name; require '$req->{script}'; 1";
                 die $@ unless $loaded;
@@ -150,6 +157,9 @@ RUNNER = textwrap.dedent(
             elsif ($req->{cmd} eq 'load_module') {
                 _load_perl_module($req->{script});
                 $ret = 1;
+            }
+            elsif ($req->{cmd} eq 'callback') {
+                $ret = _lookup_callback($req->{handle})->();
             }
             elsif ($req->{cmd} eq 'run_module') {
                 my $class = $req->{class};
@@ -200,7 +210,26 @@ _DISPATCH_MODULES: dict[str, str] = {
     "mmapi": "mmapi",
     "basetest": "basetest",
     "distribution": "distribution",
+    "osutils": "osutils",
+    "needle": "needle",
 }
+
+VARIABLE_CALLS = frozenset({
+    "get_variable",
+    "set_variable",
+    "get_variable_key",
+    "set_variable_key",
+    "delete_variable_key",
+    "variable_exists_key",
+    "variable_keys",
+    "variable_clear",
+    "variable_size",
+})
+
+
+def _callback_payload(value: object) -> object:
+    """Serialize a Perl callback proxy as the handle Perl registered for it."""
+    return {"callback": value.handle} if isinstance(value, PerlCallback) else value
 
 
 def _json_safe(value: object) -> object:
@@ -214,6 +243,19 @@ def _json_safe(value: object) -> object:
     return None
 
 
+class PerlCallback:
+    """A Python callable that runs a coderef registered in the Perl child."""
+
+    def __init__(self, host: PerlHost, handle: int) -> None:
+        """Remember the host and the handle the Perl side returned."""
+        self.host = host
+        self.handle = handle
+
+    def __call__(self) -> object:
+        """Run the Perl coderef through the host socket."""
+        return self.host.call_perl_callback(self.handle)
+
+
 class PerlHost:
     """Perl child process that loads test modules and forwards the test API."""
 
@@ -225,6 +267,8 @@ class PerlHost:
         self.sock: socket.socket | None = None
         self.forwarder_dir: tempfile.TemporaryDirectory[str] | None = None
         self._buffer = ""
+        self._handles: dict[int, object] = {}
+        self._next_handle = 0
 
     def _include_paths(self, forwarder_dir: str) -> list[str]:
         """Return @INC entries, forwarders first so they shadow the Perl bodies."""
@@ -252,6 +296,7 @@ class PerlHost:
 
         env = dict(os.environ)
         env["OS_AUTOINST_PERL_HOST_FD"] = str(child_sock.fileno())
+        env["OS_AUTOINST_PERL_HOST_FORWARDERS"] = ",".join(perl_forwarders.FORWARDER_MODULES)
         self.process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
             cmd,
             env=env,
@@ -260,7 +305,7 @@ class PerlHost:
         child_sock.close()
         self.sock = host_sock
 
-    def _dispatch_call(  # ruff: ignore[no-self-use]
+    def _dispatch_call(
         self,
         module: str,
         func: str,
@@ -289,12 +334,93 @@ class PerlHost:
                     return None
                 raise
             return None
+        args = [self._callable_args(value) for value in args]
+        named = {key: self._callable_args(value) for key, value in (named or {}).items()}
+        if func in VARIABLE_CALLS:
+            return self._variable_call(module, func, args)
+        if func == "object_method":
+            return self._object_call(module, args)
         mod = importlib.import_module(f"os_autoinst.{target}")
         fn: Callable[..., object] | None = getattr(mod, func, None)
         if not callable(fn):
             msg = f"Undefined subroutine &{module}::{func} called"
             raise RuntimeError(msg)  # ruff: ignore[type-check-without-type-error]
-        return fn(*args, **(named or {}))
+        return self._export(module, fn(*args, **(named or {})))
+
+    def _variable_result(self, module: str, value: object) -> object:
+        """Serialize one variable read: objects become handles, coderefs their handle."""
+        return _callback_payload(self._export(module, value))
+
+    def _object_call(self, module: str, args: list[object]) -> object:
+        """Call one method on an object this host handed to Perl as a handle."""
+        handle, method = int(args[0]), str(args[1])  # type: ignore[arg-type]
+        if method not in perl_forwarders.OBJECT_METHODS.get(module, frozenset()):
+            msg = f"object method &{module}::{method} is not forwarded"
+            raise RuntimeError(msg)
+        target = self._handles.get(handle)
+        if target is None:
+            msg = f"unknown &{module} object handle {handle}"
+            raise RuntimeError(msg)
+        return self._export(module, getattr(target, method)(*args[2:]))
+
+    def _callable_args(self, value: object) -> object:
+        """Turn registered Perl callback handles into callables, recursively."""
+        if isinstance(value, dict):
+            if set(value) == {"callback"}:
+                return PerlCallback(self, int(value["callback"]))  # type: ignore[arg-type]
+            return {key: self._callable_args(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._callable_args(item) for item in value]
+        return value
+
+    def _export(self, module: str, value: object) -> object:
+        """Replace module objects with handles Perl can carry over JSON."""
+        import importlib  # ruff: ignore[import-outside-top-level]
+
+        if isinstance(value, (list, tuple)):
+            return [self._export(module, item) for item in value]
+        if isinstance(value, dict):
+            return {str(key): self._export(module, item) for key, item in value.items()}
+        if isinstance(value, Path):
+            return str(value)
+        needle_class = getattr(importlib.import_module(f"os_autoinst.{module}"), "Needle", None)
+        if needle_class is None or not isinstance(value, needle_class):
+            return value
+        self._next_handle += 1
+        self._handles[self._next_handle] = value
+        return {"handle": self._next_handle}
+
+    def _variable_call(
+        self,
+        module: str,
+        func: str,
+        args: list[object],
+    ) -> object:
+        """Read or write one package variable the generator declared for this module."""
+        import importlib  # ruff: ignore[import-outside-top-level]
+
+        name = str(args[0]) if args else ""
+        if name not in perl_forwarders.VARIABLES.get(module, ()):
+            msg = f"variable &{module}::{name} is not forwarded"
+            raise RuntimeError(msg)
+        holder = perl_forwarders.VARIABLE_MODULE.get(module, module)
+        mod = importlib.import_module(f"os_autoinst.{holder}")
+        attribute = perl_forwarders.VARIABLE_ATTRIBUTES.get(module, {}).get(name, name)
+        value = getattr(mod, attribute)
+        rest = args[1:]
+        key = str(rest[0]) if rest else ""
+        handlers: dict[str, Callable[[], object]] = {
+            "get_variable": lambda: self._variable_result(module, value),
+            "set_variable": lambda: setattr(mod, attribute, self._callable_args(rest[0])),
+            "get_variable_key": lambda: self._variable_result(module, value.get(key)),
+            "set_variable_key": lambda: value.__setitem__(key, self._callable_args(rest[1])),
+            "delete_variable_key": lambda: self._variable_result(module, value.pop(key, None)),
+            "variable_exists_key": lambda: key in value,
+            "variable_keys": lambda: list(value),
+            "variable_clear": lambda: value.clear(),  # ruff: ignore[unnecessary-lambda]
+            "variable_size": lambda: len(value),
+        }
+        return handlers[func]()
 
     def _dispatch_loadtest(  # ruff: ignore[no-self-use]
         self,
@@ -323,9 +449,13 @@ class PerlHost:
             self.sock.sendall((json.dumps(command) + "\n").encode())
         except (BrokenPipeError, ConnectionResetError):
             return {"status": "error", "message": ERR_DISCONNECTED}
+        return self._await_response()
+
+    def _await_response(self) -> dict[str, object]:
+        """Read socket lines, servicing inbound RPC calls until a reply arrives."""
         while True:
             try:
-                chunk = self.sock.recv(4096)
+                chunk = self.sock.recv(4096)  # type: ignore[union-attr]
             except (ConnectionResetError, BrokenPipeError):
                 return {"status": "error", "message": ERR_DISCONNECTED}
             if not chunk:
@@ -335,32 +465,21 @@ class PerlHost:
                 line, self._buffer = self._buffer.split("\n", 1)
                 if not line.strip():
                     continue
-                message = json.loads(line)
-                response = self._handle_message(message)
+                response = self._handle_message(json.loads(line))
                 if response is not None:
                     return response
 
-    def _apply_scalars(self, scalars: object) -> None:  # ruff: ignore[no-self-use]
-        """Copy the Perl package scalars the test handed to `testapi` into Python."""
-        if not isinstance(scalars, dict):
-            return
-        from os_autoinst import testapi_vars  # ruff: ignore[import-outside-top-level]
-
-        setters = {
-            "realname": testapi_vars.set_realname,
-            "username": testapi_vars.set_username,
-            "password": testapi_vars.set_password,
-            "serialdev": testapi_vars.set_serialdev,
-        }
-        for name, setter in setters.items():
-            value = scalars.get(name)
-            if value is not None:
-                setter(str(value))
+    def call_perl_callback(self, handle: int) -> object:
+        """Run a coderef the Perl child registered under handle and return its value."""
+        response = self.request({"cmd": "callback", "handle": handle})
+        if response.get("status") != "ok":
+            msg = f"perl callback {handle} failed: {response.get('message')}"
+            raise RuntimeError(msg)
+        return response.get("ret")
 
     def _handle_message(self, message: dict[str, object]) -> dict[str, object] | None:
         """Answer one RPC message; a command result is returned, a reply is sent."""
         if message.get("cmd") == "call":
-            self._apply_scalars(message.get("scalars"))
             self._reply(self._call_reply(message))
         elif message.get("cmd") == "loadtest":
             self._reply(self._loadtest_reply(message))

@@ -105,6 +105,7 @@ subtest 'the old variable name still selects python and warns' => sub {
 
 subtest 'the spawn code loads the python framework from vars.json' => sub {
     like backend::python_driver::_python_code(), qr/vars\.load_vars\("vars\.json"\).+Backend\(vars\.to_dict\(\)\)\.run/, 'spawn code';
+    like backend::python_driver::_python_extract_code(), qr/vars\.load_vars\("vars\.json"\).+do_extract_assets/, 'extract code';
     like python_stub_code(), qr/ipc\.read_json/, 'the stub answers over the framework pipes';
     like python_quitting_code(), qr/"QUIT": 1/, 'the quitting stub sends the close message';
 };
@@ -185,18 +186,29 @@ subtest 'the driver keeps the pipe contract and stops the framework' => sub {
     combined_from { $driver->stop };
 };
 
-subtest 'read_serial and do_extract_assets bridge to the child' => sub {
-    my @calls;
+subtest 'stopping survives a framework that closed its pipe first' => sub {
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
+    my $mock = Test::MockModule->new('backend::python_driver');
+    $mock->redefine(_python_code => \&python_stub_code);
+    my $driver;
+    combined_from { $driver = backend::python_driver->new('null') };
+    my $dying = Test::MockModule->new('backend::python_driver');
+    $dying->redefine(stop_backend => sub { die "myjsonrpc: remote end terminated connection, stopping\n" });
+    my $survived = eval { $driver->stop; 1 };
+    ok $survived, 'stop survives a framework that closed its pipe' or diag $@;
+    ok !$driver->process->is_running, 'the framework process is terminated anyway';
+};
+
+subtest 'read_serial bridges to the child' => sub {
     my $driver = bless {}, 'backend::python_driver';
     {
         no warnings 'redefine';
         ## no critic (Variables::ProtectPrivateVars)
-        local *backend::python_driver::_send_json = sub ($self, $cmd) { push @calls, $cmd; return ['serial data', 5] };
+        local *backend::python_driver::_send_json = sub ($self, $cmd) { return ['serial data', 5] };
         ## use critic
         my @serial = $driver->read_serial(2);
         is_deeply \@serial, ['serial data', 5], 'read_serial returns the child reply';
-        $driver->do_extract_assets({name => 'foo.qcow2'});
-        is_deeply $calls[-1], {cmd => 'do_extract_assets', arguments => {name => 'foo.qcow2'}}, 'asset extraction is forwarded';
     }
     {
         no warnings 'redefine';
@@ -206,6 +218,23 @@ subtest 'read_serial and do_extract_assets bridge to the child' => sub {
         my @serial = $driver->read_serial(undef);
         is_deeply \@serial, ['', 0], 'an empty reply falls back to an empty serial';
     }
+};
+subtest 'asset extraction does not need the stopped framework' => sub {
+    path('vars.json')->spew('{"BACKEND":"null"}');
+    my $driver = bless {}, 'backend::python_driver';
+    lives_ok { $driver->do_extract_assets({name => 'foo.qcow2', dir => 'assets_public'}) } 'extraction uses the saved state';
+};
+subtest 'asset extraction reports a failing one-shot process' => sub {
+    path('vars.json')->spew('{"BACKEND":"nonexistent"}');
+    my $driver = bless {}, 'backend::python_driver';
+    my $error = '';
+    my $failed;
+    combined_from {
+        $failed = !eval { $driver->do_extract_assets({name => 'foo.qcow2', dir => 'assets_public'}); 1 };
+        $error = $@;
+    };
+    ok $failed, 'the extraction fails';
+    like $error, qr/asset extraction failed with exit status [1-9][0-9]*/, 'the exit status is reported';
 };
 
 subtest 'a framework that already exited is reported instead of blocking' => sub {
