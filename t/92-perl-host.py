@@ -3,6 +3,7 @@
 # ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
 
 import json
+import socket
 import textwrap
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -45,6 +46,22 @@ MAIN_PM = textwrap.dedent(
     """
 ).lstrip()
 
+DIRECT_SCALAR_PM = textwrap.dedent(
+    """
+    package credential;
+    use feature 'signatures';
+    use testapi;
+    sub new ($class) { bless {}, $class }
+    sub run ($self, $run_args = undef) {
+        $testapi::password = 'direct_password';
+        testapi::type_password();
+        testapi::type_password('explicit_password', max_interval => 20);
+        return {result => 'ok'};
+    }
+    1;
+    """
+).lstrip()
+
 
 @pytest.fixture(autouse=True)
 def _clean_host_state() -> None:
@@ -60,6 +77,34 @@ def test_autotest_forwarder_routes_loadtest() -> None:
 def test_include_paths_contains_the_checkout_root(tmp_path: Path) -> None:
     paths = perl_host.PerlHost()._include_paths(str(tmp_path))
     assert str(Path(perl_host.__file__).resolve().parents[2]) in paths
+
+
+def test_request_reports_a_dead_host() -> None:
+    host = perl_host.PerlHost()
+    parent, child = socket.socketpair()
+    host.sock = parent
+    child.close()
+    try:
+        response = host.request({"cmd": "ping"})
+        assert response["status"] == "error"
+        assert "disconnect" in response["message"]
+    finally:
+        parent.close()
+
+
+def test_run_module_requires_the_lazy_test_module(tmp_path: Path) -> None:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "lazy.pm").write_text(
+        "package lazy;\nsub new { bless {}, shift }\nsub run { return {result => 'ok'} }\n1;\n",
+        encoding="utf-8",
+    )
+    host = perl_host.PerlHost(casedir=tmp_path)
+    host.start()
+    try:
+        assert host.run_module("lazy", None, "tests/lazy.pm")["status"] == "ok"
+    finally:
+        host.close()
 
 
 def test_forwarder_render_and_write(tmp_path: Path) -> None:
@@ -171,6 +216,26 @@ def test_main_pm_loadtest_and_run_over_rpc(tmp_path: Path) -> None:
     assert host.process is None
     assert host.forwarder_dir is None
     host.close()
+
+
+def test_perl_package_scalars_reach_the_python_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class_dir = tmp_path / "tests"
+    class_dir.mkdir()
+    (class_dir / "credential.pm").write_text(DIRECT_SCALAR_PM, encoding="utf-8")
+    calls: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(autotest, "query_isotovideo", lambda cmd, args: calls.append((cmd, args)))
+
+    host = perl_host.PerlHost(casedir=tmp_path)
+    host.start()
+    try:
+        assert host.run_module("credential", None, "tests/credential.pm")["status"] == "ok"
+    finally:
+        host.close()
+    assert calls == [
+        ("backend_type_string", {"text": "direct_password", "max_interval": 100}),
+        ("backend_type_string", {"text": "explicit_password", "max_interval": 20}),
+    ]
+    assert testapi.get_password() == "direct_password"
 
 
 def test_unknown_command_and_disconnect(tmp_path: Path) -> None:

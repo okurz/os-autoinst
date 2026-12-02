@@ -19,7 +19,10 @@ def select_console(
 
     _current_console = console_name
     autotest.selected_console = console_name
-    response = autotest.query_isotovideo("backend_select_console", {"testapi_console": console_name})
+    payload: dict[str, object] = {"testapi_console": console_name}
+    configs = getattr(autotest.get_distri(), "console_configs", {})
+    payload.update(configs.get(console_name, {}))
+    response = autotest.query_isotovideo("backend_select_console", payload)
     if isinstance(response, dict) and response.get("error"):
         raise RuntimeError(str(response["error"]))
 

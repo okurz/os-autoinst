@@ -119,6 +119,7 @@ subtest 'the python implementation spawns the framework and writes the artifacts
     like path('backend.run')->slurp, qr/"backend"\s*:\s*"null"/, 'backend.run names the backend';
     combined_from { $bmwqemu::backend->stop };
     ok !$bmwqemu::backend->process->is_running, 'the framework is stopped';
+    undef $bmwqemu::backend;
 };
 
 subtest 'the driver keeps the pipe contract and stops the framework' => sub {

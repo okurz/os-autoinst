@@ -73,7 +73,17 @@ RUNNER = textwrap.dedent(
 
     sub rpc_call ($module, $func, $args) {
         my ($positional, $named) = _split_args(@$args);
-        return _roundtrip({cmd => 'call', module => $module, func => $func, args => $positional, named => $named});
+        my $payload = {cmd => 'call', module => $module, func => $func, args => $positional, named => $named};
+        if ($module eq 'testapi') {
+            no warnings 'once';
+            $payload->{scalars} = {
+                realname => $testapi::realname,
+                username => $testapi::username,
+                password => $testapi::password,
+                serialdev => $testapi::serialdev,
+            };
+        }
+        return _roundtrip($payload);
     }
 
     sub loadtest ($script, @args) {
@@ -128,6 +138,11 @@ RUNNER = textwrap.dedent(
         my $ret;
         $run_args = $req->{run_args} if exists $req->{run_args};
         my $ok = eval {
+            if ($req->{cmd} ne 'load_main' && $req->{script}) {
+                my $name = $req->{class};
+                my $loaded = eval "package $name; require '$req->{script}'; 1";
+                die $@ unless $loaded;
+            }
             if ($req->{cmd} eq 'load_main') {
                 require $req->{path};
                 $ret = 1;
@@ -325,9 +340,27 @@ class PerlHost:
                 if response is not None:
                     return response
 
+    def _apply_scalars(self, scalars: object) -> None:  # ruff: ignore[no-self-use]
+        """Copy the Perl package scalars the test handed to `testapi` into Python."""
+        if not isinstance(scalars, dict):
+            return
+        from os_autoinst import testapi_vars  # ruff: ignore[import-outside-top-level]
+
+        setters = {
+            "realname": testapi_vars.set_realname,
+            "username": testapi_vars.set_username,
+            "password": testapi_vars.set_password,
+            "serialdev": testapi_vars.set_serialdev,
+        }
+        for name, setter in setters.items():
+            value = scalars.get(name)
+            if value is not None:
+                setter(str(value))
+
     def _handle_message(self, message: dict[str, object]) -> dict[str, object] | None:
         """Answer one RPC message; a command result is returned, a reply is sent."""
         if message.get("cmd") == "call":
+            self._apply_scalars(message.get("scalars"))
             self._reply(self._call_reply(message))
         elif message.get("cmd") == "loadtest":
             self._reply(self._loadtest_reply(message))
@@ -366,23 +399,23 @@ class PerlHost:
         """Load and compile one Perl test module in the child."""
         return self.request({"cmd": "load_module", "script": script})
 
-    def run_module(self, class_name: str, run_args: object = None) -> dict[str, object]:
+    def run_module(self, class_name: str, run_args: object = None, script: str | None = None) -> dict[str, object]:
         """Instantiate and run one test module class in the Perl child."""
-        return self.request({"cmd": "run_module", "class": class_name, "run_args": run_args})
+        return self.request({"cmd": "run_module", "class": class_name, "run_args": run_args, "script": script})
 
-    def post_fail_hook(self, class_name: str) -> dict[str, object]:
+    def post_fail_hook(self, class_name: str, script: str | None = None) -> dict[str, object]:
         """Run post_fail_hook of one test module class in the Perl child."""
-        return self.request({"cmd": "post_fail_hook", "class": class_name})
+        return self.request({"cmd": "post_fail_hook", "class": class_name, "script": script})
 
-    def test_flags(self, class_name: str) -> dict[str, object]:
+    def test_flags(self, class_name: str, script: str | None = None) -> dict[str, object]:
         """Return the test flags of one Perl test module."""
-        response = self.request({"cmd": "test_flags", "class": class_name})
+        response = self.request({"cmd": "test_flags", "class": class_name, "script": script})
         flags = response.get("ret")
         return flags if isinstance(flags, dict) else {}
 
-    def is_applicable(self, class_name: str) -> bool:
+    def is_applicable(self, class_name: str, script: str | None = None) -> bool:
         """Ask one Perl test module whether it applies to this job."""
-        return bool(self.request({"cmd": "is_applicable", "class": class_name}).get("ret"))
+        return bool(self.request({"cmd": "is_applicable", "class": class_name, "script": script}).get("ret"))
 
     def close(self) -> None:
         """Close the socket, stop the child and remove the generated forwarders."""

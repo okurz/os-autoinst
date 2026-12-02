@@ -324,19 +324,19 @@ def _perl_test_proxy(category: str) -> BaseTest:
 
     class PerlTestProxy(BaseTest):
         def test_flags(self) -> dict[str, object]:
-            return host.test_flags(self.class_name)  # type: ignore[attr-defined]
+            return host.test_flags(self.class_name, self.script)  # type: ignore[attr-defined]
 
         def is_applicable(self) -> bool:
-            return host.is_applicable(self.class_name)  # type: ignore[attr-defined]
+            return host.is_applicable(self.class_name, self.script)  # type: ignore[attr-defined]
 
         def run(self, run_args: object = None) -> None:
-            response = host.run_module(self.class_name, run_args)  # type: ignore[attr-defined]
+            response = host.run_module(self.class_name, run_args, self.script)  # type: ignore[attr-defined]
             if response.get("status") != "ok":
                 msg = str(response.get("message") or f"test module {self.class_name} failed")
                 raise RuntimeError(msg)
 
         def post_fail_hook(self) -> int:
-            host.post_fail_hook(self.class_name)  # type: ignore[attr-defined]
+            host.post_fail_hook(self.class_name, self.script)  # type: ignore[attr-defined]
             return 1
 
     return PerlTestProxy(category=category)
@@ -579,7 +579,3 @@ def start_process() -> tuple[AutotestProcess, socket.socket]:
     )
     child.close()
     return AutotestProcess(process), parent
-
-
-if __name__ == "__main__":
-    sys.exit(_child_main())

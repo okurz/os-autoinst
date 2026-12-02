@@ -78,6 +78,20 @@ def test_read_and_dimensions() -> None:
                 assert (decoded.width, decoded.height) == (63, 64)
 
 
+def test_ppm_data_and_similarity() -> None:
+    """The in-memory PPM encoder and the similarity score match the file path."""
+    with core.Image.read(NEEDLE) as needle:
+        assert needle.ppm_data() == ppm_bytes(needle)
+        assert needle.similarity(needle) == 1_000_000
+
+
+def test_ppm_data_returns_empty_when_encoding_fails(monkeypatch) -> None:
+    """A failed image write returns no PPM bytes."""
+    with core.Image.read(NEEDLE) as needle:
+        monkeypatch.setattr(core.Image, "write", lambda *_args: False)
+        assert needle.ppm_data() == b""
+
+
 def test_write_unsupported_extension() -> None:
     """An encoder the migration does not keep reports failure."""
     with core.Image.read(NEEDLE) as needle, tempfile.TemporaryDirectory() as directory:

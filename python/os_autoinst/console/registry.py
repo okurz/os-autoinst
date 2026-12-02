@@ -70,8 +70,18 @@ _NETWORK_CONSOLE_CLASSES = {
     "consoles::network_console",
     "network_console",
 }
+_VNC_CONSOLE_CLASSES = {
+    "consoles::vnc_base",
+    "vnc-base",
+    "consoles::VNC",
+    "VNC",
+    "consoles::localXvnc",
+    "localXvnc",
+    "local-Xvnc",
+}
 _UNIVERSAL_CONSOLE_CLASSES = _TTY_CONSOLE_CLASSES | _NETWORK_CONSOLE_CLASSES
 _PYTHON_CONSOLE_CLASSES = {
+    "qemu": _VNC_CONSOLE_CLASSES | _SSH_IUCVCONN_CONSOLE_CLASSES,
     "svirt": _SVIRT_CONSOLE_CLASSES,
     "ipmi": _IPMI_CONSOLE_CLASSES | _IPMI_XTERM_CONSOLE_CLASSES,
     "vagrant": _SSH_SERIAL_CONSOLE_CLASSES,
@@ -121,6 +131,11 @@ _CLASSES: dict[str, type[Console]] = {
 def register_console(class_name: str, console_class: type[Console]) -> None:
     """Register a Python console class under its Perl-style class name."""
     _CLASSES[class_name] = console_class
+
+
+def console_class(name: str) -> type[Console] | None:
+    """Return the registered Python console class for a Perl-style class name."""
+    return _CLASSES.get(name)
 
 
 def _env_suffix(name: str) -> str:

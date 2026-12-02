@@ -11,6 +11,14 @@ class ConsoleBackend:
     def select_console(self, args: dict[str, object]) -> dict[str, object]:
         """Select a console and make it the current screen."""
         name = args["testapi_console"]
+        console_class = args.get("console_class")
+        if console_class and name not in self.console_registry.names():
+            console_args = args.get("console_args")
+            self.console_registry.add_console(
+                str(name),
+                dict(console_args) if isinstance(console_args, dict) else {},
+                str(console_class),
+            )
         try:
             return self._activate_console(name)
         except LegacyConsoleError:
