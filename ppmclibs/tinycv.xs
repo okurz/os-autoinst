@@ -153,8 +153,9 @@ yres(tinycv::Image self)
 void
 replacerect(tinycv::Image self, long x, long y, long width, long height)
   CODE:
-    if (tinycv_image_replacerect(self, x, y, width, height) < 0)
-        croak("replacerect: rectangle %ld,%ld %ldx%ld is outside the image", x, y, width, height);
+    /* The needle exclude-area path can carry a rect outside the screenshot;
+       the core logs it and skips, so the search is not ended. */
+    tinycv_image_replacerect(self, x, y, width, height);
 
 tinycv::Image
 copyrect(tinycv::Image self, long x, long y, long width, long height)
@@ -192,6 +193,8 @@ long
 map_raw_data_zrle(tinycv::Image self, long x, long y, long w, long h, tinycv::VNCInfo info, unsigned char *data, size_t len)
   CODE:
     RETVAL = tinycv_image_map_raw_data_zrle(self, x, y, w, h, info, data, len);
+    if (RETVAL == -2)
+        croak("map_raw_data_zrle: rectangle %ld,%ld %ldx%ld is outside the framebuffer", x, y, w, h);
     if (RETVAL < 0)
         croak("map_raw_data_zrle: truncated ZRLE stream");
 

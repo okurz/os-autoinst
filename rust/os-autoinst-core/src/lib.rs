@@ -203,6 +203,9 @@ pub unsafe extern "C" fn image_replacerect(
 ) -> c_int {
     let target = &mut *image;
     if !rectangle_fits(target, x, y, width, height) {
+        eprintln!(
+            "ERROR - replacerect: rectangle {x},{y} {width}x{height} is out of range, skipping"
+        );
         return -2;
     }
     target.fill_rect(
@@ -490,8 +493,9 @@ pub unsafe extern "C" fn image_map_raw_data_zrle(
         vnc::map_raw_data_zrle(target, x, y, w, h, &*info, bytes)
     }));
     match decoded {
-        Ok(Some(used)) => used,
-        Ok(None) | Err(_) => -2,
+        Ok(Ok(used)) => used,
+        Ok(Err(vnc::ZrleError::Geometry)) => -2,
+        Ok(Err(vnc::ZrleError::Truncated)) | Err(_) => -3,
     }
 }
 
@@ -655,10 +659,10 @@ mod tests {
         let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
         let stream = [1u8, 1, 2, 3];
         let mut wider = Image::new(2, 1);
-        vnc::map_raw_data_zrle(&mut wider, 0, 0, 4, 1, &info, &stream);
+        assert!(vnc::map_raw_data_zrle(&mut wider, 0, 0, 4, 1, &info, &stream).is_ok());
         assert_eq!((wider.width, wider.height), (4, 1));
         let mut taller = Image::new(4, 1);
-        vnc::map_raw_data_zrle(&mut taller, 0, 0, 4, 2, &info, &stream);
+        assert!(vnc::map_raw_data_zrle(&mut taller, 0, 0, 4, 2, &info, &stream).is_ok());
         assert_eq!((taller.width, taller.height), (4, 2));
     }
 
@@ -667,7 +671,7 @@ mod tests {
         let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
         let stream = [130u8, 1, 2, 3, 4, 5, 6, 0x80, 0x00, 0x01, 0x01, 0x00];
         let mut image = Image::new(2, 2);
-        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &stream);
+        assert!(vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &stream).is_ok());
         assert_eq!(image.get(0, 0), [1, 2, 3]);
         assert_eq!(image.get(0, 1), [4, 5, 6]);
     }
@@ -794,28 +798,26 @@ mod tests {
         let stream = [1u8, 0x1f, 0x00];
         assert_eq!(
             vnc::map_raw_data_zrle(&mut image, 0, 0, 1, 1, &info, &stream),
-            Some(3)
+            Ok(3)
         );
-        assert_eq!(
-            vnc::map_raw_data_zrle(&mut image, -1, 0, 1, 1, &info, &stream),
-            None
-        );
-        assert_eq!(
-            vnc::map_raw_data_zrle(&mut image, 0, -1, 1, 1, &info, &stream),
-            None
-        );
-        assert_eq!(
-            vnc::map_raw_data_zrle(&mut image, 0, 0, -1, 1, &info, &stream),
-            None
-        );
-        assert_eq!(
-            vnc::map_raw_data_zrle(&mut image, 0, 0, 1, -1, &info, &stream),
-            None
-        );
-        assert_eq!(
-            vnc::map_raw_data_zrle(&mut image, i64::MAX, 0, 1, 1, &info, &stream),
-            None
-        );
+        for (x, y, w, h) in [(-1, 0, 1, 1), (0, -1, 1, 1), (0, 0, -1, 1), (0, 0, 1, -1)] {
+            assert_eq!(
+                vnc::map_raw_data_zrle(&mut image, x, y, w, h, &info, &stream),
+                Err(vnc::ZrleError::Geometry)
+            );
+        }
+        for (w, h) in [
+            (i64::MAX, 1),
+            (65_535, 65_535),
+            (1 << 40, 1 << 40),
+            (1, 65_535),
+            (4_098, 4_098),
+        ] {
+            assert_eq!(
+                vnc::map_raw_data_zrle(&mut image, 0, 0, w, h, &info, &stream),
+                Err(vnc::ZrleError::Geometry)
+            );
+        }
     }
 
     #[test]
@@ -824,7 +826,7 @@ mod tests {
         let mut image = Image::new(1, 1);
         let stream = vec![1u8, 1, 2, 3];
         let used = vnc::map_raw_data_zrle(&mut image, 0, 0, 4, 4, &info, &stream);
-        assert_eq!(used, Some(4));
+        assert_eq!(used, Ok(4));
         assert_eq!((image.width, image.height), (4, 4));
         assert_eq!(image.get(3, 3), [1, 2, 3]);
     }
@@ -875,29 +877,29 @@ mod tests {
         let info = VncInfo::new(false, true, 4, 0xff, 16, 0xff, 8, 0xff, 0);
         let mut image = Image::new(2, 2);
         let rle = [128u8, 1, 2, 3, 0xff, 1];
-        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &rle);
+        assert!(vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &rle).is_ok());
         assert_eq!(image.get(1, 1), [1, 2, 3]);
 
         let short_runs = [128u8, 1, 2, 3, 1, 4, 5, 6, 1];
-        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &short_runs);
+        assert!(vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &short_runs).is_ok());
         assert_eq!(image.get(0, 0), [1, 2, 3]);
         assert_eq!(image.get(1, 1), [4, 5, 6]);
 
         let packed_palette = [130u8, 1, 2, 3, 4, 5, 6, 0x80, 0xff, 1];
-        vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &packed_palette);
+        assert!(vnc::map_raw_data_zrle(&mut image, 0, 0, 2, 2, &info, &packed_palette).is_ok());
         assert_eq!(image.get(1, 1), [1, 2, 3]);
 
         let four_bit_palette = [
             5u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x10, 0x01,
         ];
         let mut wide = Image::new(2, 2);
-        vnc::map_raw_data_zrle(&mut wide, 0, 0, 2, 2, &info, &four_bit_palette);
+        assert!(vnc::map_raw_data_zrle(&mut wide, 0, 0, 2, 2, &info, &four_bit_palette).is_ok());
         assert_eq!(wide.get(0, 0), [4, 5, 6]);
         assert_eq!(wide.get(1, 0), [1, 2, 3]);
 
         let two_bit_palette = [3u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x1a, 0x00];
         let mut five = Image::new(5, 1);
-        vnc::map_raw_data_zrle(&mut five, 0, 0, 5, 1, &info, &two_bit_palette);
+        assert!(vnc::map_raw_data_zrle(&mut five, 0, 0, 5, 1, &info, &two_bit_palette).is_ok());
         assert_eq!(five.get(0, 0), [1, 2, 3]);
         assert_eq!(five.get(4, 0), [1, 2, 3]);
     }
@@ -1221,6 +1223,20 @@ mod abi_tests {
             let mut truncated = vec![1u8];
             assert_eq!(
                 image_map_raw_data_zrle(image, 0, 0, 2, 2, info, truncated.as_mut_ptr(), 1),
+                -3
+            );
+            let mut big = vec![0u8; 8];
+            assert_eq!(
+                image_map_raw_data_zrle(
+                    image,
+                    0,
+                    0,
+                    65_535,
+                    65_535,
+                    info,
+                    big.as_mut_ptr(),
+                    big.len()
+                ),
                 -2
             );
             assert_eq!(image_map_raw_data_rgb555(image, short.as_ptr(), 0), -1);

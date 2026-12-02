@@ -269,9 +269,36 @@ impl Cursor<'_> {
     }
 }
 
-/// ZRLE tiles as described in RFB 3.8; returns the bytes consumed, or `None`
-/// when the geometry is invalid or the stream ends before the rectangle is
-/// full. The destination image is only replaced after a complete decode.
+/// Why a ZRLE update was rejected: the wire rectangle is unusable, or the
+/// stream ended before the rectangle was full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZrleError {
+    Geometry,
+    Truncated,
+}
+
+/// Largest framebuffer a ZRLE update may grow to; no VNC server needs more and
+/// this keeps a hostile rectangle from requesting gigabytes.
+const ZRLE_MAX_PIXELS: usize = 16 * 1024 * 1024;
+
+/// How far a single rect may exceed the framebuffer while the client learns the
+/// new size. The legacy growth cases (2x2 -> 8x8 and 2x2 -> 70x2) stay below it.
+const ZRLE_MAX_GROWTH: usize = 4096;
+
+fn zrle_canvas_size(image: &Image, right: usize, bottom: usize) -> Option<(usize, usize)> {
+    if right > image.width + ZRLE_MAX_GROWTH || bottom > image.height + ZRLE_MAX_GROWTH {
+        return None;
+    }
+    let width = right.max(image.width);
+    let height = bottom.max(image.height);
+    width
+        .checked_mul(height)
+        .filter(|pixels| *pixels <= ZRLE_MAX_PIXELS)
+        .map(|_| (width, height))
+}
+
+/// ZRLE tiles as described in RFB 3.8; returns the bytes consumed. The
+/// destination image is only replaced after a complete decode.
 pub fn map_raw_data_zrle(
     image: &mut Image,
     x: i64,
@@ -280,14 +307,18 @@ pub fn map_raw_data_zrle(
     h: i64,
     info: &VncInfo,
     data: &[u8],
-) -> Option<i64> {
+) -> Result<i64, ZrleError> {
     if x < 0 || y < 0 || w < 0 || h < 0 {
-        return None;
+        return Err(ZrleError::Geometry);
     }
-    let right = usize::try_from(x.checked_add(w)?).ok()?;
-    let bottom = usize::try_from(y.checked_add(h)?).ok()?;
-    let mut canvas = if right > image.width || bottom > image.height {
-        Image::new(right.max(image.width), bottom.max(image.height))
+    let right = usize::try_from(x.checked_add(w).ok_or(ZrleError::Geometry)?)
+        .map_err(|_| ZrleError::Geometry)?;
+    let bottom = usize::try_from(y.checked_add(h).ok_or(ZrleError::Geometry)?)
+        .map_err(|_| ZrleError::Geometry)?;
+    let (canvas_width, canvas_height) =
+        zrle_canvas_size(image, right, bottom).ok_or(ZrleError::Geometry)?;
+    let mut canvas = if canvas_width > image.width || canvas_height > image.height {
+        Image::new(canvas_width, canvas_height)
     } else {
         Image::from_raw(image.width, image.height, image.bgr.clone())
     };
@@ -298,14 +329,14 @@ pub fn map_raw_data_zrle(
         let mut cursor_x = x;
         let mut remaining_w = w;
         while remaining_w > 0 {
-            let sub_encoding = cursor.byte()?;
+            let sub_encoding = cursor.byte().ok_or(ZrleError::Truncated)?;
             let tile_width = remaining_w.min(64);
             let tile_height = remaining_h.min(64);
             let (tx, ty) = (cursor_x as usize, cursor_y as usize);
             let (tw, th) = (tile_width as usize, tile_height as usize);
 
             if sub_encoding == 1 {
-                let colour = cursor.cpixel(info)?;
+                let colour = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                 for j in 0..th {
                     for i in 0..tw {
                         canvas.set(tx + i, ty + j, colour);
@@ -314,7 +345,7 @@ pub fn map_raw_data_zrle(
             } else if sub_encoding == 0 {
                 for j in 0..th {
                     for i in 0..tw {
-                        let colour = cursor.cpixel(info)?;
+                        let colour = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                         canvas.set(tx + i, ty + j, colour);
                     }
                 }
@@ -322,10 +353,10 @@ pub fn map_raw_data_zrle(
                 let mut j = 0;
                 let mut i = 0;
                 while j < th {
-                    let colour = cursor.cpixel(info)?;
+                    let colour = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                     let mut length = 1i64;
                     loop {
-                        let run = cursor.byte()?;
+                        let run = cursor.byte().ok_or(ZrleError::Truncated)?;
                         length += i64::from(run);
                         if run != 0xff {
                             break;
@@ -361,18 +392,18 @@ pub fn map_raw_data_zrle(
 
                 let mut palette = [[0u8; 3]; 128];
                 for slot in palette.iter_mut().take(palette_size) {
-                    *slot = cursor.cpixel(info)?;
+                    *slot = cursor.cpixel(info).ok_or(ZrleError::Truncated)?;
                 }
                 if palette_bpp == 8 {
                     let mut j = 0;
                     let mut i = 0;
                     while j < th {
-                        let index_byte = cursor.byte()?;
+                        let index_byte = cursor.byte().ok_or(ZrleError::Truncated)?;
                         let colour = palette[usize::from(index_byte & 0x7f)];
                         let mut length = 1i64;
                         if index_byte & 0x80 != 0 {
                             loop {
-                                let run = cursor.byte()?;
+                                let run = cursor.byte().ok_or(ZrleError::Truncated)?;
                                 length += i64::from(run);
                                 if run != 0xff {
                                     break;
@@ -396,18 +427,18 @@ pub fn map_raw_data_zrle(
                     for j in 0..th {
                         let mut shift = 8 - palette_bpp;
                         for i in 0..tw {
-                            let current = cursor.peek()?;
+                            let current = cursor.peek().ok_or(ZrleError::Truncated)?;
                             let colour = palette[usize::from((current >> shift) & mask)];
                             canvas.set(tx + i, ty + j, colour);
                             if shift < palette_bpp {
                                 shift = 8 - palette_bpp;
-                                let _ = cursor.byte()?;
+                                let _ = cursor.byte().ok_or(ZrleError::Truncated)?;
                             } else {
                                 shift -= palette_bpp;
                             }
                         }
                         if shift < 8 - palette_bpp {
-                            let _ = cursor.byte()?;
+                            let _ = cursor.byte().ok_or(ZrleError::Truncated)?;
                         }
                     }
                 }
@@ -419,7 +450,7 @@ pub fn map_raw_data_zrle(
         cursor_y += 64;
     }
     *image = canvas;
-    Some(cursor.offset as i64)
+    Ok(cursor.offset as i64)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -141,6 +141,9 @@ subtest 'VNC colour map and raw data mappers' => sub {
 
     throws_ok { $image->map_raw_data_zrle(0, 0, 2, 2, $info, (pack 'C', 1), 1) }
     qr/map_raw_data_zrle: truncated ZRLE stream/, 'a truncated ZRLE stream is rejected instead of aborting';
+    throws_ok { $image->map_raw_data_zrle(0, 0, 65_535, 65_535, $info, ("\0" x 8), 8) }
+    qr/map_raw_data_zrle: rectangle 0,0 65535x65535 is outside the framebuffer/,
+      'a rectangle above the framebuffer cap is rejected before allocating';
     my $zrle = pack 'C*', 1, 1, 2, 3;
     is $image->map_raw_data_zrle(0, 0, 2, 2, $info, $zrle, length $zrle), 4, 'ZRLE reports the bytes it used';
     is_deeply [$image->get_pixel(1, 1)], [1, 2, 3], 'ZRLE solid tile written';
@@ -152,8 +155,8 @@ subtest 'VNC colour map and raw data mappers' => sub {
     throws_ok { $image->fill_pixel((pack 'C4', 0, 0, 0, 0), $info, 0, 0, -5, 1) }
     qr/fill_pixel: rectangle 0,0 -5x1 is outside the image/,
       'a negative rectangle is rejected instead of aborting';
-    throws_ok { $image->replacerect(0, 0, -1, 1) } qr/replacerect: rectangle 0,0 -1x1 is outside the image/,
-      'a negative replacerect size is rejected instead of aborting';
+    stderr_like { $image->replacerect(0, 0, -1, 1) } qr/ERROR - replacerect: rectangle 0,0 -1x1 is out of range, skipping/,
+      'a negative replacerect size is skipped with a log line instead of aborting';
     is $image->copyrect(0, 0, -1, 1), undef, 'a negative copyrect size returns undef';
     is $image->copyrect(0, 0, 4, -1), undef, 'a negative copyrect height returns undef';
     throws_ok { $image->blend($image, 9, 9) } qr/blend: source at 9,9 does not fit the image/,
