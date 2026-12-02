@@ -8,6 +8,8 @@ import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
+TESTAPI_SUBS = ("get_distribution", "set_distribution")
+
 TESTAPI_EXPORTS = (
     "get_realname",
     "set_realname",
@@ -17,8 +19,6 @@ TESTAPI_EXPORTS = (
     "set_password",
     "get_serialdev",
     "set_serialdev",
-    "get_distribution",
-    "set_distribution",
     "get_var",
     "get_required_var",
     "check_var",
@@ -184,6 +184,7 @@ class ModuleSpec:
 FORWARDER_MODULES: dict[str, ModuleSpec] = {
     "testapi": ModuleSpec(
         exports=TESTAPI_EXPORTS,
+        subs=(*TESTAPI_EXPORTS, *TESTAPI_SUBS, "is_serial_terminal"),
         export_ok=("is_serial_terminal",),
         export_vars=("$realname", "$username", "$password", "$serialdev", "%cmd"),
         variables=(("$", "realname"), ("$", "username"), ("$", "password"), ("$", "serialdev"), ("%", "cmd")),
@@ -210,7 +211,11 @@ FORWARDER_MODULES: dict[str, ModuleSpec] = {
         ),
         prelude=("\nour $distri;\n\nuse constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"),
     ),
-    "autotest": ModuleSpec(exports=("loadtest",)),
+    "autotest": ModuleSpec(
+        export_ok=("loadtest", "query_isotovideo", "$selected_console", "$last_milestone_console"),
+        subs=("loadtest", "query_isotovideo"),
+        variables=(("$", "selected_console"), ("$", "last_milestone_console")),
+    ),
     "lockapi": ModuleSpec(exports=LOCKAPI_EXPORTS),
     "mmapi": ModuleSpec(exports=MMAPI_EXPORTS),
     "basetest": ModuleSpec(),

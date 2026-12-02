@@ -25,6 +25,8 @@ MAIN_PM = textwrap.dedent(
     use utils;
     use var_module;
     use named_module;
+    use autotest_module;
+    use autotest_plain;
 
     my @gen_params;
     osutils::gen_params(\\@gen_params, 'name', 'a value');
@@ -159,6 +161,34 @@ NAMED_MODULE_PM = textwrap.dedent(
     """
 ).lstrip()
 
+AUTOTEST_MODULE_PM = textwrap.dedent(
+    """
+    package autotest_module;
+    use feature 'signatures';
+    use autotest qw(query_isotovideo $selected_console $last_milestone_console);
+    use testapi;
+    sub run ($self) {
+        $selected_console = 'console-7';
+        testapi::set_var('AUTOTEST_CONSOLE', $selected_console // 'undef');
+        testapi::set_var('AUTOTEST_QUERY_DEFINED', defined &query_isotovideo ? 1 : 0);
+        testapi::set_var('AUTOTEST_LOADTEST_IMPORTED', defined &loadtest ? 1 : 0);
+        testapi::set_var('AUTOTEST_MILESTONE_DEFINED', defined $last_milestone_console ? 1 : 0);
+        return 1;
+    }
+    1;
+    """
+).lstrip()
+
+AUTOTEST_PLAIN_PM = textwrap.dedent(
+    """
+    package autotest_plain;
+    use feature 'signatures';
+    use autotest;
+    sub run ($self) { return defined &loadtest ? 1 : 0 }
+    1;
+    """
+).lstrip()
+
 NOEXPORT_PM = textwrap.dedent(
     """
     package noexport;
@@ -209,6 +239,8 @@ def _start_host(tmp_path: Path) -> perl_host.PerlHost:
         ("reader", READER_PM),
         ("reassign", REASSIGN_PM),
         ("noexport", NOEXPORT_PM),
+        ("autotest_module", AUTOTEST_MODULE_PM),
+        ("autotest_plain", AUTOTEST_PLAIN_PM),
         ("var_module", VAR_MODULE_PM),
         ("named_module", NAMED_MODULE_PM),
     )
@@ -430,6 +462,28 @@ def test_named_import_of_a_variable_reaches_python(host: perl_host.PerlHost) -> 
     assert result["ret"] == 1
     assert testapi.get_var("NAMED_CMD") == "named-value"
     assert testapi_vars.cmd["from_named"] == "named-value"
+
+
+def test_autotest_exports_match_the_perl_module(host: perl_host.PerlHost) -> None:
+    source = perl_forwarders.render("autotest")
+    assert "our @EXPORT = qw();" in source
+    assert "our @EXPORT_OK = qw(loadtest query_isotovideo $selected_console $last_milestone_console);" in source
+    result = host.run_module("autotest_module")
+    assert result["status"] == "ok"
+    assert testapi.get_var("AUTOTEST_QUERY_DEFINED") == 1
+    assert testapi.get_var("AUTOTEST_LOADTEST_IMPORTED") == 0
+    assert testapi.get_var("AUTOTEST_CONSOLE") == "console-7"
+    assert autotest.selected_console == "console-7"
+    assert testapi.get_var("AUTOTEST_MILESTONE_DEFINED") in {0, 1}
+    plain = host.run_module("autotest_plain")
+    assert plain["ret"] == 0
+
+
+def test_testapi_does_not_export_distribution_helpers() -> None:
+    source = perl_forwarders.render("testapi")
+    assert "get_distribution set_distribution" not in source
+    assert "sub get_distribution (@args)" in source
+    assert "sub set_distribution (@args)" in source
 
 
 def test_needle_exports_nothing_by_default(host: perl_host.PerlHost) -> None:
