@@ -11,6 +11,12 @@ use Mojo::Base -strict, -signatures;
 
 sub code ($driver) { return sub ($process) { $driver->_exec_python($process) } }
 
-sub exec_python ($code) { exec 'python3', '-c', $code; die "exec python3 failed: $!"; }
+sub exec_python ($code) {
+    # The child only execs python; do not let inherited Devel::Cover run its fork/END
+    # bookkeeping here. The module is ignored for coverage anyway.
+    Devel::Cover::set_coverage('none') if $INC{'Devel/Cover.pm'};
+    exec 'python3', '-c', $code;
+    die "exec python3 failed: $!";
+}
 
 1;

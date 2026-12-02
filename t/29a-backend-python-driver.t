@@ -23,6 +23,7 @@ use bmwqemu;
 # leave the pipe duplication untested. The override lets one subtest stop the child right
 # before the exec, while the others run a stub that answers over the real pipes.
 use backend::python_driver;
+use Mojo::IOLoop::ReadWriteProcess::Session 'session';
 use OpenQA::Isotovideo::Backend;
 
 my $dir = tempdir("$FindBin::Script-XXXX", TMPDIR => 1);
@@ -70,6 +71,18 @@ PYTHON
 sub python_quitting_code () {
     return 'import os, time; from os_autoinst import ipc; '
       . 'ipc.send_json(int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"]), {"QUIT": 1}); time.sleep(30)';
+}
+
+sub python_first_reply_then_exit_code () {
+    return <<'PYTHON';
+import os
+from os_autoinst import ipc
+command_pipe = int(os.environ["OS_AUTOINST_BACKEND_CMDPIPE"])
+response_pipe = int(os.environ["OS_AUTOINST_BACKEND_RSPPIPE"])
+command = ipc.read_json(command_pipe)
+ipc.send_json(response_pipe, {"rsp": 1, "json_cmd_token": command.get("json_cmd_token")})
+os._exit(0)
+PYTHON
 }
 
 subtest 'the implementation comes from the frozen registry variable' => sub {
@@ -140,6 +153,8 @@ subtest 'the python implementation spawns the framework and writes the artifacts
     combined_from { $bmwqemu::backend->stop };
     ok !$bmwqemu::backend->process->is_running, 'the framework is stopped';
     undef $bmwqemu::backend;
+    session->disable;
+    session->reset;
 };
 
 subtest 'the driver keeps the pipe contract and stops the framework' => sub {
@@ -205,6 +220,22 @@ subtest 'a framework that already exited is reported instead of blocking' => sub
     combined_from { $answer = eval { $driver->_send_json({cmd => 'mouse_hide'}) } };
     is $answer, undef, 'a framework that quits is reported instead of blocking';
     ok !$driver->process->is_running, 'the framework is gone';
+};
+
+subtest 'a child that dies while a command is awaited names the command' => sub {
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
+    my $code = python_first_reply_then_exit_code();
+    my $mock = Test::MockModule->new('backend::python_driver');
+    $mock->redefine(_python_code => sub { $code });
+    my $driver;
+    combined_from { $driver = backend::python_driver->new('null') };
+    is $driver->_send_json({cmd => 'first'}), 1, 'first command answered';
+    sleep .2;
+    local $SIG{PIPE} = 'IGNORE';
+    throws_ok { $driver->_send_json({cmd => 'second'}) } qr/python backend child exited before 'second':/,
+      'the awaited command is named';
+    combined_from { $driver->stop };
 };
 
 subtest 'sending to a driver without a process fails loudly' => sub {

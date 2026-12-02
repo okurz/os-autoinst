@@ -11,6 +11,7 @@ use Mojo::Base -base, -signatures;
 use autodie ':all';
 
 use Carp 'croak';
+use Feature::Compat::Try;
 use Fcntl qw(F_GETFD F_SETFD FD_CLOEXEC);
 use Cwd qw(abs_path);
 use Mojo::JSON 'to_json';
@@ -89,6 +90,7 @@ sub start ($self) {
     diag("$$: channel_out " . fileno($backend_process->channel_out) . ', channel_in ' . fileno $backend_process->channel_in);
     $self->{backend_pid} = $backend_process->pid;
     $self->{backend_process} = $backend_process;
+    $self->_purge_collected($backend_process->pid);
 }
 
 sub extract_assets ($self, @args) { $self->{backend}->do_extract_assets(@args) }
@@ -104,24 +106,36 @@ sub read_serial ($self, $position) {
 sub process ($self) { $self->{backend_process} }
 
 sub stop ($self) {
-    return unless $self->{backend_process}->is_running;
-    my $pid = $self->{backend_process}->pid;
-
-    $self->stop_backend() if $self->{backend_process}->channel_out;
-    close $self->{backend_process}->channel_out if $self->{backend_process}->channel_out;
-    close $self->{backend_process}->channel_in if $self->{backend_process}->channel_in;
-    $self->{backend_process}->channel_in(undef);
-    $self->{backend_process}->channel_out(undef);
-    $self->{backend_process}->stop;
+    my $process = $self->{backend_process};
+    my $pid = $process->pid;
+    $process->session->_protect(
+        sub {
+            $self->_purge_collected($pid);
+            if ($process->is_running) {
+                $self->stop_backend() if $process->channel_out;
+                $process->stop;
+            }
+        });
     $self->_forget_session_pid($pid);
+    no autodie 'close';
+    close $process->channel_out if $process->channel_out;
+    close $process->channel_in if $process->channel_in;
+    $process->channel_in(undef);
+    $process->channel_out(undef);
+}
+
+sub _purge_collected ($self, $pid) {
+    return unless defined $pid;
+    my $session = $self->{backend_process}->session;
+    delete $session->orphans->{$pid};
+    my $collected = $session->collected_info;
+    @$collected = grep { $_->[0] != $pid } @$collected;
 }
 
 sub _forget_session_pid ($self, $pid) {
     return unless defined $pid;
-    my $session = $self->{backend_process}->session;
-    $session->unregister($pid);
-    my $collected = $session->collected_info;
-    @$collected = grep { $_->[0] != $pid } @$collected;
+    $self->{backend_process}->session->unregister($pid);
+    $self->_purge_collected($pid);
 }
 
 sub start_vm ($self) {
@@ -147,7 +161,9 @@ sub mouse_hide ($self, $border_offset = 0) { $self->_send_json({cmd => 'mouse_hi
 
 sub _send_json ($self, $cmd) {
     croak 'no backend running' unless $self->{backend_process}->channel_in;
-    my $token = myjsonrpc::send_json($self->{backend_process}->channel_in, $cmd);
+    my $token;
+    try { $token = myjsonrpc::send_json($self->{backend_process}->channel_in, $cmd) }
+    catch ($e) { die "python backend child exited before '" . ($cmd->{cmd} // '?') . "': $e" }
     my $rsp = myjsonrpc::read_json($self->{backend_process}->channel_out, $token);
 
     return $rsp->{rsp} if defined $rsp;
