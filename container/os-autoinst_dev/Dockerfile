@@ -40,6 +40,7 @@ RUN zypper in -y -C \
        iputils \
        ipxe-bootimgs \
        jq \
+       libturbojpeg0 \
        ninja \
        openssh-clients \
        openssl \

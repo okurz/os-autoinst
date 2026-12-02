@@ -4,8 +4,9 @@
 //! The differential corpus: every operation runs against the C++ implementation
 //! and this one, and images, vectors and scalars are compared byte for byte.
 
+use crate::golden::digest;
+use crate::golden::*;
 use crate::image::Image;
-use crate::legacy::*;
 use crate::vnc::VncInfo;
 use libc::{c_double, c_int, c_long, c_uchar, c_uint, size_t};
 use std::ffi::CString;
@@ -26,25 +27,17 @@ pub fn expect_equal<T: PartialEq + std::fmt::Debug>(
     panic!("differential mismatch in {function} on {input}");
 }
 
-pub unsafe fn rust_image(image: *mut Image) -> (c_long, c_long, Vec<u8>) {
+pub unsafe fn rust_image(image: *mut Image) -> (c_long, c_long, String) {
     let image = &*image;
     (
         image.width as c_long,
         image.height as c_long,
-        image.bgr.clone(),
+        digest(image.width as c_long, image.height as c_long, &image.bgr),
     )
 }
 
-pub unsafe fn legacy_image(image: *mut LegacyImage) -> (c_long, c_long, Vec<u8>) {
-    let mut width: c_long = 0;
-    let mut height: c_long = 0;
-    let mut len: size_t = 0;
-    let pixels = unsafe { legacy_image_raw_pixels(image, &mut width, &mut height, &mut len) };
-    (
-        width,
-        height,
-        unsafe { std::slice::from_raw_parts(pixels, len) }.to_vec(),
-    )
+pub unsafe fn legacy_image(image: *mut LegacyImage) -> (c_long, c_long, String) {
+    unsafe { legacy_raster(image) }
 }
 
 pub unsafe fn compare_image(
@@ -154,7 +147,9 @@ fn compare_search(
             &mut legacy_count,
         );
         let mut rust_similarity: c_double = 0.0;
-        let found = crate::image_search(
+        let mut found = [0 as c_int; 2];
+        let mut rust_count: size_t = 0;
+        crate::image_search(
             rust_scene,
             rust_needle,
             x,
@@ -163,22 +158,14 @@ fn compare_search(
             height,
             margin,
             &mut rust_similarity,
+            found.as_mut_ptr(),
+            &mut rust_count,
         );
-        let found = if found.start.is_null() {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(found.start, found.finish.offset_from(found.start) as usize)
-        };
         expect_equal(
             "image_search",
             input,
             (legacy_count, legacy_x, legacy_y, legacy_similarity),
-            (
-                found.len(),
-                *found.first().unwrap_or(&0),
-                *found.get(1).unwrap_or(&0),
-                rust_similarity,
-            ),
+            (rust_count, found[0], found[1], rust_similarity),
         );
     }
 }
@@ -259,6 +246,42 @@ fn drop_vnc_pair(legacy: *mut LegacyVncInfo, rust: *mut VncInfo) {
     unsafe {
         legacy_vncinfo_destroy(legacy);
         drop(Box::from_raw(rust));
+    }
+}
+
+/// The JPEG golden digest is a libjpeg-turbo value; without the library the
+/// comparison is skipped with a reason, but the manifest entries are still
+/// consumed so the corpus bookkeeping stays exact.
+pub fn run_jpeg_case(library_available: bool) -> usize {
+    let jpeg_path = CString::new(repo_path("t/data/frame1.jpeg")).unwrap();
+    unsafe {
+        let golden = legacy_image_read(jpeg_path.as_ptr());
+        let rust = crate::image_read(jpeg_path.as_ptr());
+        compare_or_skip(
+            "image_read",
+            "t/data/frame1.jpeg",
+            golden,
+            rust,
+            library_available,
+        );
+        legacy_image_destroy(golden);
+        crate::image_destroy(rust);
+    }
+    usize::from(library_available)
+}
+
+fn compare_or_skip(
+    function: &str,
+    input: &str,
+    golden: *mut LegacyImage,
+    rust: *mut Image,
+    enabled: bool,
+) {
+    if enabled {
+        unsafe { compare_image(function, input, golden, rust) };
+    } else {
+        let _ = unsafe { legacy_raster(golden) };
+        eprintln!("SKIP {function} {input}: libturbojpeg is not available, the golden digest is a libjpeg-turbo value");
     }
 }
 
@@ -353,18 +376,19 @@ pub fn run_differential_corpus() {
         for (x, y) in [(0, 0), (5, 5), (39, 39)] {
             let (mut b, mut g, mut r) = (0, 0, 0);
             legacy_image_get_pixel(legacy, x, y, &mut b, &mut g, &mut r);
-            let pixel = crate::image_get_pixel(rust, x, y);
+            let (mut rust_b, mut rust_g, mut rust_r) = (0, 0, 0);
+            crate::image_get_pixel(rust, x, y, &mut rust_b, &mut rust_g, &mut rust_r);
             expect_equal(
                 "image_get_pixel",
                 &format!("{x},{y}"),
                 (b, g, r),
-                (pixel.0, pixel.1, pixel.2),
+                (rust_b, rust_g, rust_r),
             );
         }
         let (mut r, mut g, mut b) = (0.0f32, 0.0f32, 0.0f32);
         legacy_image_avgcolor(legacy, &mut r, &mut g, &mut b);
-        let avg = crate::image_avgcolor(rust);
-        let avg = std::slice::from_raw_parts(avg.start, 3);
+        let mut avg = [0.0f32; 3];
+        crate::image_avgcolor(rust, avg.as_mut_ptr());
         expect_equal(
             "image_avgcolor",
             "thresholded",
@@ -585,7 +609,7 @@ pub fn run_differential_corpus() {
                 "image_write",
                 path,
                 legacy_image_write(legacy_file, c_out.as_ptr()),
-                crate::image_write(rust_file, c_out.as_ptr()),
+                crate::image_write(rust_file, c_out.as_ptr()) == 1,
             );
             let legacy_written = legacy_image_read(c_out.as_ptr());
             let rust_written = crate::image_read(c_out.as_ptr());
@@ -847,12 +871,13 @@ pub fn run_differential_corpus() {
                 crate::image_set_vnc_color(rust_info, index, 10 + index, 20 + index, 30 + index);
                 let (mut b, mut g, mut r) = (0, 0, 0);
                 legacy_image_get_vnc_color(legacy_info, index, &mut b, &mut g, &mut r);
-                let colour = crate::image_get_vnc_color(rust_info, index);
+                let (mut rust_b, mut rust_g, mut rust_r) = (0, 0, 0);
+                crate::image_get_vnc_color(rust_info, index, &mut rust_b, &mut rust_g, &mut rust_r);
                 expect_equal(
                     "image_get_vnc_color",
                     &input,
                     (b, g, r),
-                    (colour.0, colour.1, colour.2),
+                    (rust_b, rust_g, rust_r),
                 );
             }
         }
@@ -881,10 +906,28 @@ pub fn run_differential_corpus() {
             }
             let pixel = [0x12u8, 0x34, 0x56, 0x78];
             legacy_image_fill_pixel(legacy_target, pixel.as_ptr(), legacy_info, 5, 5, 15, 15);
-            crate::image_fill_pixel(rust_target, pixel.as_ptr(), rust_info, 5, 5, 15, 15);
+            crate::image_fill_pixel(
+                rust_target,
+                pixel.as_ptr(),
+                pixel.len(),
+                rust_info,
+                5,
+                5,
+                15,
+                15,
+            );
             compare_image("image_fill_pixel", &input, legacy_target, rust_target);
             legacy_image_fill_pixel(legacy_target, pixel.as_ptr(), legacy_info, 30, 0, 1, 1);
-            crate::image_fill_pixel(rust_target, pixel.as_ptr(), rust_info, 30, 0, 1, 1);
+            crate::image_fill_pixel(
+                rust_target,
+                pixel.as_ptr(),
+                pixel.len(),
+                rust_info,
+                30,
+                0,
+                1,
+                1,
+            );
             compare_image(
                 "image_fill_pixel",
                 &format!("{input}_out_of_range"),
@@ -896,7 +939,16 @@ pub fn run_differential_corpus() {
                 .map(|i| (i * 37 % 251) as u8)
                 .collect();
             legacy_image_map_raw_data(legacy_target, raw.as_ptr(), 3, 4, 20, 20, legacy_info);
-            crate::image_map_raw_data(rust_target, raw.as_ptr(), 3, 4, 20, 20, rust_info);
+            crate::image_map_raw_data(
+                rust_target,
+                raw.as_ptr(),
+                raw.len(),
+                3,
+                4,
+                20,
+                20,
+                rust_info,
+            );
             compare_image("image_map_raw_data", &input, legacy_target, rust_target);
         }
         drop_pair(legacy_target, rust_target);
@@ -912,7 +964,7 @@ pub fn run_differential_corpus() {
             .collect();
         unsafe {
             legacy_image_map_raw_data_rgb555(legacy_target, rgb555.as_ptr());
-            crate::image_map_raw_data_rgb555(rust_target, rgb555.as_ptr());
+            crate::image_map_raw_data_rgb555(rust_target, rgb555.as_ptr(), rgb555.len());
             compare_image(
                 "image_map_raw_data_rgb555",
                 &format!("{width}x{height}"),
@@ -929,7 +981,7 @@ pub fn run_differential_corpus() {
             .collect();
         unsafe {
             legacy_image_map_raw_data_uyvy(legacy_target, uyvy.as_ptr());
-            crate::image_map_raw_data_uyvy(rust_target, uyvy.as_ptr());
+            crate::image_map_raw_data_uyvy(rust_target, uyvy.as_ptr(), uyvy.len());
             compare_image(
                 "image_map_raw_data_uyvy",
                 &format!("{even}x{height}"),
@@ -1137,5 +1189,21 @@ pub fn run_differential_corpus() {
         drop_pair(legacy_target, rust_target);
     }
 
+    checks += run_jpeg_case(crate::jpeg::library().is_some());
+
+    crate::golden::verify_consumed();
     println!("ALL {checks} DIFFERENTIAL CHECKS PASSED!");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_library_skips_and_consumes_the_real_jpeg_entries() {
+        let lines = crate::golden::manifest_lines();
+        crate::golden::install(lines[lines.len() - 3..].to_vec());
+        assert_eq!(run_jpeg_case(false), 0);
+        crate::golden::verify_consumed();
+    }
 }

@@ -24,6 +24,8 @@ my ($out, $err) = ('', '');
 my $ok = run \@command, \undef, \$out, \$err;
 
 ok $ok, 'differential corpus exits successfully' or diag "corpus output:\n$out\n$err";
-like $out, qr/ALL \d+ DIFFERENTIAL CHECKS PASSED/, 'every differential check passed';
+like $out, qr/ALL 83 DIFFERENTIAL CHECKS PASSED/,
+  'every differential check passed and none was skipped for a missing decoder';
+unlike $out, qr/^SKIP /m, 'no corpus check was skipped';
 
 done_testing();

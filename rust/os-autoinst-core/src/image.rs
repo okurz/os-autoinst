@@ -334,11 +334,6 @@ impl Image {
         crate::codec::read(path.as_ref())
     }
 
-    /// Encode to PNG or PPM, chosen by the file extension.
-    pub fn write(&self, path: impl AsRef<std::path::Path>) -> bool {
-        crate::codec::write(self, path.as_ref())
-    }
-
     /// Bilinear downscale, grey padding for growth, or a copy when unchanged.
     pub fn scale(&self, width: usize, height: usize) -> Image {
         crate::scale::scale(self, width, height)

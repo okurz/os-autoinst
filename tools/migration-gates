@@ -30,7 +30,7 @@ failures=0
 
 packages=(
     pilot integration
-    s0 s0b s1 s2a s2b s2c s3 s4f s4-qemu
+    s0 s0b s1 s2a s2b s2c s2d s3 s4f s4-qemu
     s4-svirt s4-generalhw s4-ipmi s4-s390x s4-spvm s4-pvm-hmc s4-vagrant s4-null s4-virt
     s4-vmware s4-s3270 s4-ssh s4-video-stream
     s4-vnc s4-virtio-terminal
@@ -244,6 +244,15 @@ package_gates() {
             run rust-release cargo build --release --offline --manifest-path rust/Cargo.toml -p os-autoinst-core || return 1
             python_coverage_for "python/os_autoinst/core.py" t/84-python-core.py || return 1
             rust_gates
+            ;;
+        s2d)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/01-test_needle.t t/02-test_ocr.t t/11-image-ppm.t t/16-send_with_fd.t t/28-signalblocker.t t/35-imgsearch.t t/45-vnctest.t t/49-tinycv-binding.t t/73-tinycv-differential.t" || return 1
+            run rust-release cargo build --release --offline --manifest-path rust/Cargo.toml -p os-autoinst-core || return 1
+            python_coverage_for "python/os_autoinst/core.py" t/84-python-core.py || return 1
+            rust_gates || return 1
+            full_stack
             ;;
         s3)
             style_gates || return 1
