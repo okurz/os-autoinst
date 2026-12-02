@@ -307,9 +307,8 @@ sub checkout_wheels ($case_dir, $wheels_dir = undef) {
             my $lib = "$clone/lib";
             unshift @INC, $lib;
             # The Python autotest child loads main.pm in its own Perl host, so the
-            # wheel path has to leave this process as environment and job variable.
-            $bmwqemu::vars{OS_AUTOINST_PERL_INCLUDE} = $ENV{PERL5LIB}
-              = join ':', $lib, grep { length } split /:/, ($ENV{PERL5LIB} // '');
+            # wheel path has to leave this process through the environment.
+            $ENV{PERL5LIB} = join ':', $lib, grep { length } split /:/, ($ENV{PERL5LIB} // '');
         }
     }
     chdir $old_cwd;

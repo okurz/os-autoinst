@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from os_autoinst import autotest, perl_forwarders, perl_host, state, testapi
-from os_autoinst.isotovideo import utils
+from os_autoinst.isotovideo import perl_include, utils
 
 SAMPLE_PM = textwrap.dedent(
     """
@@ -73,6 +73,34 @@ def test_autotest_forwarder_routes_loadtest() -> None:
     source = perl_forwarders.render("autotest")
     assert "package autotest;" in source
     assert "_rpc('loadtest'" in source
+
+
+def test_a_wheel_module_is_loadable_once_perl5lib_names_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = tmp_path / "wheel"
+    (clone / "lib" / "OpenQA" / "Wheel").mkdir(parents=True)
+    (clone / "lib" / "OpenQA" / "Wheel" / "Launcher.pm").write_text(
+        "package OpenQA::Wheel::Launcher;\nsub answer () { 42 }\n1;\n", encoding="utf-8"
+    )
+    main_pm = tmp_path / "main.pm"
+    main_pm.write_text("use OpenQA::Wheel::Launcher;\n1;\n", encoding="utf-8")
+    monkeypatch.delenv("PERL5LIB", raising=False)
+
+    without = perl_host.PerlHost()
+    without.start()
+    try:
+        missing = without.load_main(main_pm)
+    finally:
+        without.close()
+    assert missing["status"] == "error"
+    assert "Can't locate OpenQA/Wheel/Launcher.pm" in str(missing["message"])
+
+    perl_include.extend_perl5lib(clone)
+    with_wheel = perl_host.PerlHost()
+    with_wheel.start()
+    try:
+        assert with_wheel.load_main(main_pm)["status"] == "ok"
+    finally:
+        with_wheel.close()
 
 
 def test_include_paths_contains_the_checkout_root(tmp_path: Path) -> None:

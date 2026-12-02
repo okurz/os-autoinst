@@ -171,7 +171,6 @@ subtest 'isotovideo with wheels' => sub {
     is $repos[0][0], 'https://github.com/foo/bar.git', 'repo with full URL';
     is scalar @repos, 1, 'one wheel';
     like $ENV{PERL5LIB}, qr{/bar/lib}, 'the wheel lib is exported for the python autotest';
-    like $bmwqemu::vars{OS_AUTOINST_PERL_INCLUDE}, qr{/bar/lib}, 'the wheel lib is published in the job variables';
     $specfile->spew("version: v0.1\nwheels: [https://github.com/foo/bar.git#branch]");
     checkout_wheels($case_dir, $wheels_dir);
     is $repos[1][0], 'https://github.com/foo/bar.git', 'repo URL with branch';
