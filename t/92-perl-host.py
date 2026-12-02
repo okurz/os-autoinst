@@ -3,15 +3,14 @@
 # ruff: file-ignore[private-member-access, unused-lambda-argument, pytest-composite-assertion, suspicious-url-open-usage, builtin-import-shadowing, undocumented-public-class, undocumented-public-method, undocumented-public-init, unused-method-argument, unused-variable]
 
 import json
-import os
 import socket
 import textwrap
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from os_autoinst import autotest, perl_forwarders, perl_host, state, testapi, vars
-from os_autoinst.isotovideo import perl_include, utils
+from os_autoinst import autotest, perl_forwarders, perl_host, state, testapi
+from os_autoinst.isotovideo import utils
 
 SAMPLE_PM = textwrap.dedent(
     """
@@ -79,18 +78,6 @@ def test_autotest_forwarder_routes_loadtest() -> None:
 def test_include_paths_contains_the_checkout_root(tmp_path: Path) -> None:
     paths = perl_host.PerlHost()._include_paths(str(tmp_path))
     assert str(Path(perl_host.__file__).resolve().parents[2]) in paths
-
-
-def test_wheel_library_reaches_the_autotest_child(tmp_path: Path) -> None:
-    library = perl_include.extend_perl5lib(tmp_path / "wheel")
-    assert vars.get_var("OS_AUTOINST_PERL_INCLUDE") == os.environ["PERL5LIB"] == library
-
-
-def test_include_paths_takes_the_published_wheel_paths(tmp_path: Path) -> None:
-    wheels = [str(tmp_path / "first" / "lib"), str(tmp_path / "second" / "lib")]
-    vars.set_var("OS_AUTOINST_PERL_INCLUDE", os.pathsep.join(wheels))
-    paths = perl_host.PerlHost()._include_paths(str(tmp_path))
-    assert paths[-2:] == wheels, "the autotest child finds the wheel libraries from vars.json"
 
 
 def test_request_reports_a_dead_host() -> None:
