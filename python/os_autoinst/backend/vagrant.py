@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from os_autoinst import log
-from os_autoinst.backend.base import Backend
 from os_autoinst.backend.errors import BackendError
+from os_autoinst.backend.virt import VirtBackend
 
 if TYPE_CHECKING:
     from os_autoinst.console.registry import ConsoleRegistry
@@ -34,7 +34,7 @@ def _run(argv: list[str], *, cwd: Path | None = None, timeout: float | None = No
     return {"retval": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
 
 
-class VagrantBackend(Backend):
+class VagrantBackend(VirtBackend):
     """Backend driving a Vagrant box through the vagrant CLI."""
 
     def __init__(

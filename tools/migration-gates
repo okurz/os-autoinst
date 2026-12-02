@@ -32,6 +32,7 @@ packages=(
     pilot integration
     s0 s0b s1 s2a s2b s2c s2d s3 s4f s4-qemu
     s4-svirt s4-generalhw s4-ipmi s4-s390x s4-spvm s4-pvm-hmc s4-vagrant s4-null s4-virt
+    s4-virt-defaults
     s4-vmware s4-s3270 s4-ssh s4-video-stream
     s4-vnc s4-virtio-terminal
     s5 s5-forwards s6 s7
@@ -338,6 +339,21 @@ package_gates() {
             python_coverage_for "python/os_autoinst/backend/null.py" t/102-null.py
             ;;
         s4-virt) style_gates && compile_gate && note virt-tests "no existing test for backend/virt.pm" ;;
+        s4-virt-defaults)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/18-backend-qemu.t t/18-qemu.t t/22-svirt.t t/25-spvm.t t/29-backend-svirt.t t/29-backend-spvm.t t/33-vagrant.t" || return 1
+            python_coverage_for "python/os_autoinst/backend/qemu.py,python/os_autoinst/backend/pvm_hmc.py,python/os_autoinst/backend/spvm.py,python/os_autoinst/backend/svirt.py,python/os_autoinst/backend/vagrant.py,python/os_autoinst/backend/virt.py" \
+                t/81-console-registry.py t/82-qemu-builder.py t/83a-qemu-backend.py \
+                t/83b-qemu-backend-start.py t/83b2-qemu-backend-devices.py \
+                t/83b3-qemu-backend-lifecycle.py t/83c-qemu-backend-qmp.py \
+                t/83d-qemu-backend-snapshots.py t/83e-qemu-backend-plumbing.py \
+                t/83f-qemu-backend-consoles.py t/85-ssh-screen.py t/85a-console-proxy.py \
+                t/86-ssh-virtsh.py t/86a-ssh-virtsh-xml.py t/86b-ssh-virtsh-lifecycle.py \
+                t/87-backend-svirt.py t/87a-svirt-ssh.py t/87b-svirt-commands.py \
+                t/87c-svirt-vm.py t/99-spvm.py t/100-pvm-hmc.py t/101-vagrant.py \
+                t/115-backend-virt-defaults.py || return 1
+            ;;
         s4-vmware)
             style_gates || return 1
             compile_gate || return 1

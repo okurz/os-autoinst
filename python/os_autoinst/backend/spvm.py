@@ -7,9 +7,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from os_autoinst import log
-from os_autoinst.backend.base import Backend
 from os_autoinst.backend.errors import BackendError
 from os_autoinst.backend.svirt_commands import CommandMixin
+from os_autoinst.backend.virt import VirtBackend
 
 if TYPE_CHECKING:
     from os_autoinst.backend.svirt_ssh import SshChannel, SshSession
@@ -34,7 +34,7 @@ def _variable(variables: dict[str, object], name: str, default: object = _MISSIN
     raise BackendError(msg)
 
 
-class SpvmBackend(CommandMixin, Backend):
+class SpvmBackend(CommandMixin, VirtBackend):
     """Backend that drives a NovaLink LPAR through the ssh-xterm console."""
 
     def __init__(
