@@ -184,7 +184,7 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         for area in getattr(candidate, "area", []):
             if "ocr" in str(area.get("type", "")):
                 continue
-            reference = candidate.get_image()
+            reference = candidate.get_image(area)
             if reference is None:
                 continue
             roi = core.Rect(int(area["xpos"]), int(area["ypos"]), int(area["width"]), int(area["height"]))
