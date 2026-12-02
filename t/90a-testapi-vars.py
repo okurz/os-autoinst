@@ -129,7 +129,7 @@ def test_log_call_shapes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
     logged = log_path.read_text(encoding="utf-8")
     assert "[step:-,-,1]" in logged
-    assert "<<< testapi::single('single')" in logged
+    assert '<<< testapi::single("single")' in logged
     assert "secret" not in logged.replace("testapi::masked", "")
     assert "[masked]" in logged
     assert "<<< testapi::pair(" in logged

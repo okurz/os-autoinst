@@ -34,15 +34,23 @@ def update_line_number() -> None:
     log.logger.emit("debug", [f"{step_info} " + " -> ".join(_current_frames())])
 
 
+def _pp(value: object) -> str:
+    """Render a value like Perl's dumper: double-quoted strings, repr otherwise."""
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        return f'"{escaped}"'
+    return repr(value)
+
+
 def _format_params(items: list[object]) -> str:
     """Format positional values or key/value pairs like bmwqemu::pp."""
     if len(items) == 1:
-        return repr(items[0])
+        return _pp(items[0])
     parts: list[str] = []
     for index in range(0, len(items) - 1, 2):
         key = items[index]
-        key_text = str(key) if isinstance(key, str) and key.isidentifier() else repr(key)
-        parts.append(f"{key_text}={items[index + 1]!r}")
+        key_text = str(key) if isinstance(key, str) and key.isidentifier() else _pp(key)
+        parts.append(f"{key_text}={_pp(items[index + 1])}")
     return ", ".join(parts)
 
 
@@ -54,6 +62,6 @@ def log_call(*args: object, masked: list[object] | None = None, fname: str | Non
     caller = fname or log._caller_name()  # ruff: ignore[private-member-access]
     params = _format_params(list(args))
     for value in masked or []:
-        for rendered in (repr(value), str(value)):
+        for rendered in (_pp(value), str(value), repr(value)):
             params = params.replace(rendered, "[masked]")
     log.logger.emit("debug", [f"<<< {caller}({params})"])

@@ -153,9 +153,9 @@ def test_run_cmd_masks_the_password_in_the_log(tmp_path, monkeypatch):
     backend = make_backend({"WORKER_HOSTNAME": "worker", "NOVALINK_HOSTNAME": "nl-host", "NOVALINK_PASSWORD": "s3cr3t"})
     assert backend.run_cmd("pvmctl lpar list") == 0
     written = log_path.read_text(encoding="utf-8")
-    assert "cmd='pvmctl lpar list'" in written
-    assert "username='root'" in written
-    assert "hostname='nl-host'" in written
+    assert 'cmd="pvmctl lpar list"' in written
+    assert 'username="root"' in written
+    assert 'hostname="nl-host"' in written
     assert "password=[masked]" in written
     assert "s3cr3t" not in written
 
