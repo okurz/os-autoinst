@@ -42,6 +42,7 @@ from os_autoinst.backend.qemu_process import ProcessMixin
 from os_autoinst.backend.qemu_qmp import QmpControlMixin
 from os_autoinst.backend.qemu_setup import QemuSetupMixin
 from os_autoinst.backend.qemu_snapshot import SnapshotMixin
+from os_autoinst.backend.virt import VirtBackend
 from os_autoinst.qemu.builder import QemuBuilder, is_arm, is_riscv
 from os_autoinst.qemu.proc import Proc
 
@@ -82,7 +83,9 @@ __all__ = [
 ]
 
 
-class QemuBackend(QmpControlMixin, MigrationMixin, SnapshotMixin, ProcessMixin, CmdlineMixin, QemuSetupMixin, Backend):
+class QemuBackend(
+    QmpControlMixin, MigrationMixin, SnapshotMixin, ProcessMixin, CmdlineMixin, QemuSetupMixin, VirtBackend
+):
     """The QEMU backend: variable handling, command line and QMP control."""
 
     def __init__(

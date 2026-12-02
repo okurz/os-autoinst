@@ -36,6 +36,7 @@ class VirtBackend(Backend):
         *,
         registry: ConsoleRegistry | None = None,
     ) -> None:
-        """Initialise like the base backend, then apply the virt defaults."""
-        super().__init__(variables, registry=registry)
-        apply_virt_defaults(self.variables)
+        """Fill the virt defaults in the backend's variables before the base class runs."""
+        vars_dict = variables if variables is not None else {}
+        apply_virt_defaults(vars_dict)
+        super().__init__(vars_dict, registry=registry)
