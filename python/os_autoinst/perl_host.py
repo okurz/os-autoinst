@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from os_autoinst import perl_forwarders
+from os_autoinst import vars as runtime_vars
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -279,6 +280,8 @@ class PerlHost:
             paths.insert(2, str(self.casedir / "lib"))
         if self.productdir:
             paths.insert(3, str(self.productdir))
+        published = str(runtime_vars.get_var("OS_AUTOINST_PERL_INCLUDE") or "")
+        paths.extend(entry for entry in published.split(os.pathsep) if entry)
         return paths
 
     def start(self) -> None:
