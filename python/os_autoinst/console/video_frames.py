@@ -37,9 +37,9 @@ USTREAMER_LAYOUTS = {
 }
 PPM_HEADER = re.compile(rb"P6\n(\d+) (\d+)\n(\d+)\n")
 FRAME_ABI = {
-    "from_ppm": ("_Z14image_from_ppmPKhm", [ctypes.c_char_p, ctypes.c_size_t], ctypes.c_void_p),
-    "new_image": ("_Z9image_newll", [ctypes.c_long, ctypes.c_long], ctypes.c_void_p),
-    "map_uyvy": ("_Z23image_map_raw_data_uyvyP5ImagePKh", [ctypes.c_void_p, ctypes.c_char_p], None),
+    "from_ppm": ("tinycv_image_from_ppm", [ctypes.c_char_p, ctypes.c_size_t], ctypes.c_void_p),
+    "new_image": ("tinycv_image_new", [ctypes.c_long, ctypes.c_long], ctypes.c_void_p),
+    "map_uyvy": ("tinycv_image_map_raw_data_uyvy", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t], ctypes.c_long),
 }
 
 _FUNCTIONS: dict[str, object] = {}
@@ -111,7 +111,7 @@ def decode_ustreamer(format_name: bytes, data: bytes, width: int, height: int) -
         return decode_ppm(f"P6\n{width} {height}\n255\n".encode() + raster)
     if format_name == b"UYVY":
         image = new_image(width, height)
-        _call("map_uyvy", image.pointer, data)
+        _call("map_uyvy", image.pointer, data, len(data))
         return image
     message = f"Unsupported video format '{format_name.decode(errors='replace')}'"
     raise RuntimeError(message)
