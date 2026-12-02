@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib
 import re
 from typing import TYPE_CHECKING
 
@@ -65,6 +64,7 @@ class Distribution:
     def __init__(self) -> None:
         """Initialize distribution state, console maps and failure tables."""
         self.consoles: dict[str, object] = {}
+        self.console_configs: dict[str, dict[str, object]] = {}
         self.serial_failures: list[dict[str, object]] = []
         self.autoinst_failures: list[dict[str, object]] = []
         self._serial_marker_level: dict[str, int] = {}
@@ -85,14 +85,15 @@ class Distribution:
     ) -> object:
         """Instantiate and register console handler."""
         required = CONSOLE_CLASS_NAMES.get(backend_console, backend_console)
-        try:
-            mod = importlib.import_module(f"consoles.{required}")
-        except ImportError as err:
-            msg = f"Can't locate consoles/{required}.pm in @INC: {err}"
-            raise RuntimeError(msg) from err
-        cls = getattr(mod, required)
+        from os_autoinst.console.registry import console_class  # ruff: ignore[import-outside-top-level]
+
+        cls = console_class(backend_console) or console_class(f"consoles::{required}")
+        if cls is None:
+            msg = f"Can't locate consoles/{required}.pm in @INC"
+            raise RuntimeError(msg)
         inst = cls(testapi_console, backend_args)
         self.consoles[testapi_console] = inst
+        self.console_configs[testapi_console] = {"console_class": backend_console, "console_args": backend_args or {}}
         return inst
 
     def get_console(self, testapi_console: str) -> object | None:

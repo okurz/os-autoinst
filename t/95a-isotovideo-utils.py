@@ -561,6 +561,7 @@ def test_load_test_schedule_early_exit(monkeypatch: pytest.MonkeyPatch, tmp_path
 def test_spawn_debuggers(monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[list[str]] = []
     monkeypatch.setattr(utils.subprocess, "run", lambda args, check: runs.append(args))
+    monkeypatch.setattr(utils.shutil, "which", lambda _name: None)
     monkeypatch.delenv("RUN_VNCVIEWER", raising=False)
     monkeypatch.delenv("RUN_DEBUGVIEWER", raising=False)
     utils.spawn_debuggers()
@@ -570,4 +571,10 @@ def test_spawn_debuggers(monkeypatch: pytest.MonkeyPatch) -> None:
     vars.set_var("VNC", 1)
     utils.spawn_debuggers()
     assert runs[0][:3] == ["vncviewer", "-viewonly", "-shared"]
-    assert runs[1][0].endswith("debugviewer")
+    assert Path(runs[1][0]).is_file()
+    assert Path(runs[1][0]).name == "debugviewer"
+    monkeypatch.setattr(utils, "_debugviewer_path", lambda root=None: None)
+    runs.clear()
+    monkeypatch.delenv("RUN_VNCVIEWER", raising=False)
+    utils.spawn_debuggers()
+    assert runs == []

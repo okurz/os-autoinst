@@ -82,8 +82,15 @@ def test_backend_rejects_a_module_without_the_backend_class(monkeypatch):
         Backend({"BACKEND": "spvm"})
 
 
-def test_run_dispatches_over_socketpair(monkeypatch):
+def test_run_dispatches_over_socketpair(monkeypatch, tmp_path):
     backend = make_backend(monkeypatch)
+    reloaded = []
+
+    def record_reload(args):
+        reloaded.append(args)
+
+    monkeypatch.setattr(backend, "reload_needles", record_reload)
+    backend.variables["CASEDIR"] = str(tmp_path)
     cmd_parent, cmd_child = socket.socketpair()
     rsp_parent, rsp_child = socket.socketpair()
     cmd_parent.sendall(
@@ -97,6 +104,31 @@ def test_run_dispatches_over_socketpair(monkeypatch):
         second = ipc.read_json(rsp_parent, "t2")
         assert first == {"rsp": {"a": 1}, "json_cmd_token": "t1"}
         assert second == {"rsp": 0, "json_cmd_token": "t2"}
+        assert reloaded == [{}]
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+        monkeypatch.setattr(backend_base, "_CURRENT", None)
+        ipc.set_interleaved_command_handler(None)
+        for sock in (cmd_parent, cmd_child, rsp_parent, rsp_child):
+            sock.close()
+
+
+def test_run_without_casedir_skips_needle_reload(monkeypatch):
+    backend = make_backend(monkeypatch)
+    reloaded = []
+
+    def record_reload(args):
+        reloaded.append(args)
+
+    monkeypatch.setattr(backend, "reload_needles", record_reload)
+    cmd_parent, cmd_child = socket.socketpair()
+    rsp_parent, rsp_child = socket.socketpair()
+    cmd_parent.sendall(ipc.encode_message({"cmd": "finish", "json_cmd_token": "t1"}).encode() + b"\n")
+    previous_handler = signal.getsignal(signal.SIGTERM)
+    try:
+        backend.run(cmd_child, rsp_child)
+        assert ipc.read_json(rsp_parent, "t1") == {"rsp": 0, "json_cmd_token": "t1"}
+        assert reloaded == []
     finally:
         signal.signal(signal.SIGTERM, previous_handler)
         monkeypatch.setattr(backend_base, "_CURRENT", None)

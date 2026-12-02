@@ -173,6 +173,7 @@ class ModuleSpec:
     aliases: dict[str, str] = field(default_factory=dict)
     in_place: frozenset[str] = frozenset()
     named_tail: frozenset[str] = frozenset()
+    block_form: frozenset[str] = frozenset()
     positional_only: bool = False
     accessors: bool = True
     prelude: str = ""
@@ -194,8 +195,22 @@ FORWARDER_MODULES: dict[str, ModuleSpec] = {
             "serialdev": "_serialdev",
         },
         accessors=False,
+        block_form=frozenset({"wait_screen_change", "assert_screen_change"}),
+        extra=(
+            "sub wait_screen_change : prototype(&@) {\n"
+            "    my ($code, $timeout, %args) = @_;\n"
+            "    $code->();\n"
+            "    _rpc('wait_screen_change', undef, $timeout, $args{similarity_level});\n"
+            "}\n"
+            "sub assert_screen_change : prototype(&@) {\n"
+            "    my ($code, $timeout, %args) = @_;\n"
+            "    $code->();\n"
+            "    _rpc('assert_screen_change', undef, $timeout, $args{similarity_level});\n"
+            "}\n"
+        ),
         prelude=("\nour $distri;\n\nuse constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"),
     ),
+    "autotest": ModuleSpec(exports=("loadtest",)),
     "lockapi": ModuleSpec(exports=LOCKAPI_EXPORTS),
     "mmapi": ModuleSpec(exports=MMAPI_EXPORTS),
     "basetest": ModuleSpec(),
@@ -402,6 +417,8 @@ def _subs(spec: ModuleSpec) -> str:
     """Render one forwarding subroutine per declared sub name, method or accessor."""
     subs = []
     for name in spec.subs or (*spec.exports, *spec.export_ok):
+        if name in spec.block_form:
+            continue
         remote = spec.aliases.get(name, name)
         call = f"_rpc('{remote}', @args)"
         if name in spec.named_tail:

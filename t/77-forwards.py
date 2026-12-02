@@ -339,6 +339,11 @@ def test_plain_scalar_accessor_is_generated() -> None:
     assert setter == "sub set_direct_output ($value) { _rpc('set_variable', 'direct_output', $value) }\n"
 
 
+def test_load_module_command(host: perl_host.PerlHost) -> None:
+    assert host.load_module("tests/sample.pm")["status"] == "ok"
+    assert host.run_module("sample")["status"] == "ok"
+
+
 def test_forwarded_call_reaches_python(host: perl_host.PerlHost) -> None:
     result = host.run_module("sample")
     assert result["status"] == "ok"

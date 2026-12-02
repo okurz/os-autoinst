@@ -145,8 +145,17 @@ RUNNER = textwrap.dedent(
         my $ret;
         $run_args = $req->{run_args} if exists $req->{run_args};
         my $ok = eval {
+            if ($req->{cmd} ne 'load_main' && $req->{class} && $req->{script}) {
+                my $name = $req->{class};
+                my $loaded = eval "package $name; require '$req->{script}'; 1";
+                die $@ unless $loaded;
+            }
             if ($req->{cmd} eq 'load_main') {
                 require $req->{path};
+                $ret = 1;
+            }
+            elsif ($req->{cmd} eq 'load_module') {
+                _load_perl_module($req->{script});
                 $ret = 1;
             }
             elsif ($req->{cmd} eq 'callback') {
@@ -196,6 +205,7 @@ RUNNER = textwrap.dedent(
 
 _DISPATCH_MODULES: dict[str, str] = {
     "testapi": "testapi",
+    "autotest": "autotest",
     "lockapi": "lockapi",
     "mmapi": "mmapi",
     "basetest": "basetest",
@@ -262,7 +272,8 @@ class PerlHost:
 
     def _include_paths(self, forwarder_dir: str) -> list[str]:
         """Return @INC entries, forwarders first so they shadow the Perl bodies."""
-        paths = [forwarder_dir, str(Path(__file__).resolve().parents[1])]
+        module_dir = Path(__file__).resolve()
+        paths = [forwarder_dir, str(module_dir.parents[1]), str(module_dir.parents[2])]
         if self.casedir:
             paths.insert(1, str(self.casedir))
             paths.insert(2, str(self.casedir / "lib"))
@@ -503,23 +514,27 @@ class PerlHost:
         """Load main.pm in the Perl child, running its loadtest calls over RPC."""
         return self.request({"cmd": "load_main", "path": str(main_path)})
 
-    def run_module(self, class_name: str, run_args: object = None) -> dict[str, object]:
+    def load_module(self, script: str) -> dict[str, object]:
+        """Load and compile one Perl test module in the child."""
+        return self.request({"cmd": "load_module", "script": script})
+
+    def run_module(self, class_name: str, run_args: object = None, script: str | None = None) -> dict[str, object]:
         """Instantiate and run one test module class in the Perl child."""
-        return self.request({"cmd": "run_module", "class": class_name, "run_args": run_args})
+        return self.request({"cmd": "run_module", "class": class_name, "run_args": run_args, "script": script})
 
-    def post_fail_hook(self, class_name: str) -> dict[str, object]:
+    def post_fail_hook(self, class_name: str, script: str | None = None) -> dict[str, object]:
         """Run post_fail_hook of one test module class in the Perl child."""
-        return self.request({"cmd": "post_fail_hook", "class": class_name})
+        return self.request({"cmd": "post_fail_hook", "class": class_name, "script": script})
 
-    def test_flags(self, class_name: str) -> dict[str, object]:
+    def test_flags(self, class_name: str, script: str | None = None) -> dict[str, object]:
         """Return the test flags of one Perl test module."""
-        response = self.request({"cmd": "test_flags", "class": class_name})
+        response = self.request({"cmd": "test_flags", "class": class_name, "script": script})
         flags = response.get("ret")
         return flags if isinstance(flags, dict) else {}
 
-    def is_applicable(self, class_name: str) -> bool:
+    def is_applicable(self, class_name: str, script: str | None = None) -> bool:
         """Ask one Perl test module whether it applies to this job."""
-        return bool(self.request({"cmd": "is_applicable", "class": class_name}).get("ret"))
+        return bool(self.request({"cmd": "is_applicable", "class": class_name, "script": script}).get("ret"))
 
     def close(self) -> None:
         """Close the socket, stop the child and remove the generated forwarders."""
