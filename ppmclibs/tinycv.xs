@@ -153,7 +153,8 @@ yres(tinycv::Image self)
 void
 replacerect(tinycv::Image self, long x, long y, long width, long height)
   CODE:
-    tinycv_image_replacerect(self, x, y, width, height);
+    if (tinycv_image_replacerect(self, x, y, width, height) < 0)
+        croak("replacerect: rectangle %ld,%ld %ldx%ld is outside the image", x, y, width, height);
 
 tinycv::Image
 copyrect(tinycv::Image self, long x, long y, long width, long height)
@@ -219,7 +220,8 @@ map_raw_data_uyvy(tinycv::Image self, SV *data)
 void
 blend(tinycv::Image self, tinycv::Image source, long x, long y)
   CODE:
-    tinycv_image_blend(self, source, x, y);
+    if (tinycv_image_blend(self, source, x, y) < 0)
+        croak("blend: source at %ld,%ld does not fit the image", x, y);
 
 void
 threshold(tinycv::Image self, int level)

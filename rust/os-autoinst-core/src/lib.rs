@@ -177,6 +177,22 @@ pub unsafe extern "C" fn image_similarity(a: *mut Image, b: *mut Image) -> c_dou
 
 // ---- rectangle and pixel operations (ported) -------------------------------
 
+/// Whether the rectangle lies completely inside `image`, with no negative or
+/// overflowing size.
+fn rectangle_fits(image: &Image, x: c_long, y: c_long, width: c_long, height: c_long) -> bool {
+    x.checked_add(width)
+        .zip(y.checked_add(height))
+        .map(|(right, bottom)| {
+            (x >= 0)
+                & (y >= 0)
+                & (width >= 0)
+                & (height >= 0)
+                & (right <= image.width as c_long)
+                & (bottom <= image.height as c_long)
+        })
+        .unwrap_or(false)
+}
+
 #[export_name = "tinycv_image_replacerect"]
 pub unsafe extern "C" fn image_replacerect(
     image: *mut Image,
@@ -184,12 +200,10 @@ pub unsafe extern "C" fn image_replacerect(
     y: c_long,
     width: c_long,
     height: c_long,
-) {
+) -> c_int {
     let target = &mut *image;
-    if x < 0 || y < 0 || y + height > target.height as c_long || x + width > target.width as c_long
-    {
-        eprintln!("ERROR - replacerect: out of range");
-        return;
+    if !rectangle_fits(target, x, y, width, height) {
+        return -2;
     }
     target.fill_rect(
         x as usize,
@@ -198,6 +212,7 @@ pub unsafe extern "C" fn image_replacerect(
         height as usize,
         [0, 255, 0],
     );
+    0
 }
 
 #[export_name = "tinycv_image_copyrect"]
@@ -209,9 +224,7 @@ pub unsafe extern "C" fn image_copyrect(
     height: c_long,
 ) -> *mut Image {
     let source = &*image;
-    if x < 0 || y < 0 || y + height > source.height as c_long || x + width > source.width as c_long
-    {
-        eprintln!("ERROR - copyrect: out of range");
+    if !rectangle_fits(source, x, y, width, height) {
         return std::ptr::null_mut();
     }
     Box::into_raw(Box::new(source.copy_rect(
@@ -267,8 +280,25 @@ pub unsafe extern "C" fn image_absdiff(a: *mut Image, b: *mut Image) -> *mut Ima
 }
 
 #[export_name = "tinycv_image_blend"]
-pub unsafe extern "C" fn image_blend_image(a: *mut Image, s: *mut Image, x: c_long, y: c_long) {
-    (*a).blend(&*s, x as usize, y as usize);
+pub unsafe extern "C" fn image_blend_image(
+    a: *mut Image,
+    s: *mut Image,
+    x: c_long,
+    y: c_long,
+) -> c_int {
+    let target = &mut *a;
+    let source = &*s;
+    if !rectangle_fits(
+        target,
+        x,
+        y,
+        source.width as c_long,
+        source.height as c_long,
+    ) {
+        return -2;
+    }
+    target.blend(source, x as usize, y as usize);
+    0
 }
 
 // ---- VNC / IPMI pixel mapping (ported) -------------------------------------
@@ -459,7 +489,10 @@ pub unsafe extern "C" fn image_map_raw_data_zrle(
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         vnc::map_raw_data_zrle(target, x, y, w, h, &*info, bytes)
     }));
-    decoded.unwrap_or(-1)
+    match decoded {
+        Ok(Some(used)) => used,
+        Ok(None) | Err(_) => -2,
+    }
 }
 
 #[export_name = "tinycv_image_map_raw_data_ast2100"]
@@ -755,12 +788,43 @@ mod tests {
     }
 
     #[test]
+    fn zrle_rejects_negative_geometry_and_reads_two_byte_pixels() {
+        let info = VncInfo::new(false, true, 2, 0xf800, 11, 0x07e0, 5, 0x001f, 0);
+        let mut image = Image::new(2, 2);
+        let stream = [1u8, 0x1f, 0x00];
+        assert_eq!(
+            vnc::map_raw_data_zrle(&mut image, 0, 0, 1, 1, &info, &stream),
+            Some(3)
+        );
+        assert_eq!(
+            vnc::map_raw_data_zrle(&mut image, -1, 0, 1, 1, &info, &stream),
+            None
+        );
+        assert_eq!(
+            vnc::map_raw_data_zrle(&mut image, 0, -1, 1, 1, &info, &stream),
+            None
+        );
+        assert_eq!(
+            vnc::map_raw_data_zrle(&mut image, 0, 0, -1, 1, &info, &stream),
+            None
+        );
+        assert_eq!(
+            vnc::map_raw_data_zrle(&mut image, 0, 0, 1, -1, &info, &stream),
+            None
+        );
+        assert_eq!(
+            vnc::map_raw_data_zrle(&mut image, i64::MAX, 0, 1, 1, &info, &stream),
+            None
+        );
+    }
+
+    #[test]
     fn zrle_grows_a_small_image() {
         let info = VncInfo::new(false, true, 4, 0xff0000, 16, 0x00ff00, 8, 0x0000ff, 0);
         let mut image = Image::new(1, 1);
         let stream = vec![1u8, 1, 2, 3];
         let used = vnc::map_raw_data_zrle(&mut image, 0, 0, 4, 4, &info, &stream);
-        assert_eq!(used, 4);
+        assert_eq!(used, Some(4));
         assert_eq!((image.width, image.height), (4, 4));
         assert_eq!(image.get(3, 3), [1, 2, 3]);
     }
@@ -1140,10 +1204,24 @@ mod abi_tests {
                 image_fill_pixel(image, pixel.as_ptr(), 4, info, 0, 0, 2, 2),
                 0
             );
+            assert_eq!(image_replacerect(image, 0, 0, -1, 1), -2);
+            assert_eq!(image_replacerect(image, 0, 0, 1, -1), -2);
+            assert_eq!(image_replacerect(image, 0, 0, c_long::MAX, 1), -2);
+            assert_eq!(image_replacerect(image, 0, 0, 1, 1), 0);
+            assert!(image_copyrect(image, 0, 0, -1, 1).is_null());
+            assert!(image_copyrect(image, 0, 0, 4, -1).is_null());
+            assert!(image_copyrect(image, 0, 0, c_long::MAX, 1).is_null());
+            let source = image_new(2, 2);
+            assert_eq!(image_blend_image(image, source, 9, 9), -2);
+            assert_eq!(image_blend_image(image, source, -1, 0), -2);
+            assert_eq!(image_blend_image(image, source, 0, -1), -2);
+            assert_eq!(image_blend_image(image, source, -5, -5), -2);
+            assert_eq!(image_blend_image(image, source, 0, 0), 0);
+            image_destroy(source);
             let mut truncated = vec![1u8];
             assert_eq!(
                 image_map_raw_data_zrle(image, 0, 0, 2, 2, info, truncated.as_mut_ptr(), 1),
-                -1
+                -2
             );
             assert_eq!(image_map_raw_data_rgb555(image, short.as_ptr(), 0), -1);
             assert_eq!(image_map_raw_data_uyvy(image, short.as_ptr(), 0), -1);

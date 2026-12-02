@@ -60,8 +60,7 @@ subtest 'image construction and pixel operations' => sub {
 
     my $patch = $image->copyrect(1, 1, 2, 1);
     is_deeply [$patch->xres, $patch->yres], [2, 1], 'copyrect extracts the rectangle';
-    stderr_like { is $image->copyrect(10, 0, 1, 1), undef, 'copyrect outside the image returns undef' }
-    qr/ERROR - copyrect: out of range/, 'copyrect outside the image is logged';
+    is $image->copyrect(10, 0, 1, 1), undef, 'copyrect outside the image returns undef';
 
     my $scaled = $image->scale(2, 1);
     is_deeply [$scaled->xres, $scaled->yres], [2, 1], 'scale returns the requested size';
@@ -140,11 +139,8 @@ subtest 'VNC colour map and raw data mappers' => sub {
     $image->map_raw_data_uyvy(pack 'C*', 128, 100, 128, 200, (0) x 28);
     isnt "@{[$image->get_pixel(0, 0)]}", "@{[$image->get_pixel(1, 0)]}", 'UYVY maps neighbouring pixels differently';
 
-    stderr_like {
-        throws_ok { $image->map_raw_data_zrle(0, 0, 2, 2, $info, (pack 'C', 1), 1) }
-        qr/map_raw_data_zrle: truncated ZRLE stream/, 'a truncated ZRLE stream is rejected instead of aborting';
-    }
-    qr/panicked/, 'the decoder panic is contained and reported';
+    throws_ok { $image->map_raw_data_zrle(0, 0, 2, 2, $info, (pack 'C', 1), 1) }
+    qr/map_raw_data_zrle: truncated ZRLE stream/, 'a truncated ZRLE stream is rejected instead of aborting';
     my $zrle = pack 'C*', 1, 1, 2, 3;
     is $image->map_raw_data_zrle(0, 0, 2, 2, $info, $zrle, length $zrle), 4, 'ZRLE reports the bytes it used';
     is_deeply [$image->get_pixel(1, 1)], [1, 2, 3], 'ZRLE solid tile written';
@@ -156,6 +152,16 @@ subtest 'VNC colour map and raw data mappers' => sub {
     throws_ok { $image->fill_pixel((pack 'C4', 0, 0, 0, 0), $info, 0, 0, -5, 1) }
     qr/fill_pixel: rectangle 0,0 -5x1 is outside the image/,
       'a negative rectangle is rejected instead of aborting';
+    throws_ok { $image->replacerect(0, 0, -1, 1) } qr/replacerect: rectangle 0,0 -1x1 is outside the image/,
+      'a negative replacerect size is rejected instead of aborting';
+    is $image->copyrect(0, 0, -1, 1), undef, 'a negative copyrect size returns undef';
+    is $image->copyrect(0, 0, 4, -1), undef, 'a negative copyrect height returns undef';
+    throws_ok { $image->blend($image, 9, 9) } qr/blend: source at 9,9 does not fit the image/,
+      'a blend offset outside the image is rejected instead of aborting';
+    throws_ok { $image->blend($image, -1, 0) } qr/blend: source at -1,0 does not fit the image/,
+      'a negative blend offset is rejected instead of aborting';
+    throws_ok { $image->blend($image, 0, -1) } qr/blend: source at 0,-1 does not fit the image/,
+      'a negative blend y offset is rejected instead of aborting';
     throws_ok { $image->map_raw_data_rgb555('xx') } qr/map_raw_data_rgb555: data is shorter/,
       'a short RGB555 buffer is rejected';
     throws_ok { $image->map_raw_data_uyvy('xx') } qr/map_raw_data_uyvy: data is shorter/,

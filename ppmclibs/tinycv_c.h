@@ -33,7 +33,7 @@ Image *tinycv_image_copy(Image *image);
 void tinycv_image_destroy(Image *image);
 long tinycv_image_xres(Image *image);
 long tinycv_image_yres(Image *image);
-void tinycv_image_replacerect(Image *image, long x, long y, long width, long height);
+int tinycv_image_replacerect(Image *image, long x, long y, long width, long height);
 Image *tinycv_image_copyrect(Image *image, long x, long y, long width, long height);
 void tinycv_image_threshold(Image *image, int level);
 void tinycv_image_get_pixel(Image *image, long x, long y, long *blue, long *green, long *red);
@@ -44,7 +44,7 @@ Image *tinycv_image_scale(Image *image, int width, int height);
 double tinycv_image_similarity(Image *a, Image *b);
 void tinycv_image_search(Image *scene, Image *needle, long x, long y, long width, long height, long margin,
                          double *similarity, int *found, size_t *count);
-void tinycv_image_blend(Image *image, Image *source, long x, long y);
+int tinycv_image_blend(Image *image, Image *source, long x, long y);
 
 VNCInfo *tinycv_vncinfo_new(bool do_endian_conversion, bool true_color, unsigned bytes_per_pixel,
                             unsigned red_mask, unsigned red_shift, unsigned green_mask, unsigned green_shift,
