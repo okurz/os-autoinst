@@ -202,6 +202,7 @@ def loadtest(
 
     fullname = f"{category}-{mod_name}"
     if script_path.suffix == ".pm" and _perl_host is not None:
+        _perl_host.load_module(script)  # type: ignore[attr-defined]
         test: BaseTest = _perl_test_proxy(category)
     elif script_path.suffix == ".lua":
         test = _lua_test(script_path, category)
@@ -323,19 +324,19 @@ def _perl_test_proxy(category: str) -> BaseTest:
 
     class PerlTestProxy(BaseTest):
         def test_flags(self) -> dict[str, object]:
-            return host.test_flags(self.class_name)  # type: ignore[attr-defined]
+            return host.test_flags(self.class_name, self.script)  # type: ignore[attr-defined]
 
         def is_applicable(self) -> bool:
-            return host.is_applicable(self.class_name)  # type: ignore[attr-defined]
+            return host.is_applicable(self.class_name, self.script)  # type: ignore[attr-defined]
 
         def run(self, run_args: object = None) -> None:
-            response = host.run_module(self.class_name, run_args)  # type: ignore[attr-defined]
+            response = host.run_module(self.class_name, run_args, self.script)  # type: ignore[attr-defined]
             if response.get("status") != "ok":
                 msg = str(response.get("message") or f"test module {self.class_name} failed")
                 raise RuntimeError(msg)
 
         def post_fail_hook(self) -> int:
-            host.post_fail_hook(self.class_name)  # type: ignore[attr-defined]
+            host.post_fail_hook(self.class_name, self.script)  # type: ignore[attr-defined]
             return 1
 
     return PerlTestProxy(category=category)
@@ -522,6 +523,19 @@ def _ensure_perl_host() -> object:
     return _perl_host
 
 
+def ensure_perl_host() -> object:
+    """Return the persistent Perl host, creating it when needed."""
+    return _ensure_perl_host()
+
+
+def close_perl_host() -> None:
+    """Close and forget the persistent Perl host."""
+    global _perl_host  # ruff: ignore[global-statement]
+    if _perl_host is not None:
+        _perl_host.close()  # type: ignore[attr-defined]
+        _perl_host = None
+
+
 def load_main(main_path: str | Path) -> object:
     """Load main.pm through the persistent Perl host."""
     return _ensure_perl_host().load_main(main_path)  # type: ignore[attr-defined]
@@ -539,7 +553,11 @@ def _child_main() -> int:
     global isotovideo  # ruff: ignore[global-statement]
     isotovideo = sock
     log.diag(f"GOT {line.decode().strip()}")
-    autoinst_vars.load_vars()
+    vars_path = Path(os.environ.get("OS_AUTOINST_WORKDIR", "."), "vars.json")
+    loaded = autoinst_vars.load_vars(vars_path)
+    log.diag(
+        f"Python autotest vars {vars_path} loaded={loaded} cwd={Path.cwd()} CASEDIR={autoinst_vars.get_var('CASEDIR')}"
+    )
     from os_autoinst import testapi  # ruff: ignore[import-outside-top-level]
 
     testapi.init()
@@ -561,7 +579,3 @@ def start_process() -> tuple[AutotestProcess, socket.socket]:
     )
     child.close()
     return AutotestProcess(process), parent
-
-
-if __name__ == "__main__":
-    sys.exit(_child_main())

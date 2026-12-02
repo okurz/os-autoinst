@@ -124,6 +124,7 @@ MMAPI_EXPORTS = (
 
 FORWARDER_MODULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "testapi": (tuple(TESTAPI_EXPORTS), ("is_serial_terminal",)),
+    "autotest": (("loadtest",), ()),
     "lockapi": (tuple(LOCKAPI_EXPORTS), ()),
     "mmapi": (tuple(MMAPI_EXPORTS), ()),
     "basetest": ((), ()),
@@ -145,12 +146,29 @@ MODULE_EXTRA = {
     "distribution": (
         "sub new ($class, @args) { my $self = bless {}, $class; $self->init if $self->can('init'); return $self; }\n"
     ),
+    "testapi": (
+        "sub wait_screen_change : prototype(&@) {\n"
+        "    my ($code, $timeout, %args) = @_;\n"
+        "    $code->();\n"
+        "    _rpc('wait_screen_change', undef, $timeout, $args{similarity_level});\n"
+        "}\n"
+        "sub assert_screen_change : prototype(&@) {\n"
+        "    my ($code, $timeout, %args) = @_;\n"
+        "    $code->();\n"
+        "    _rpc('assert_screen_change', undef, $timeout, $args{similarity_level});\n"
+        "}\n"
+        "sub set_realname ($new) { _rpc('set_realname', $new); $realname = $new; }\n"
+        "sub set_username ($new) { _rpc('set_username', $new); $username = $new; }\n"
+        "sub set_password ($new) { _rpc('set_password', $new); $password = $new; }\n"
+        "sub set_serialdev ($new) { _rpc('set_serialdev', $new); $serialdev = $new; }\n"
+    ),
 }
 
 TESTAPI_VARIABLES = (
     "\nour $realname;\nour $username;\nour $password;\nour $serialdev;\nour %cmd;\nour $distri;\n"
     "use constant DEFAULT_MAX_INTERVAL => 250;\nuse constant DEFAULT_TIMEOUT => 90;\n"
 )
+TESTAPI_EXPORT_VARIABLES = ("$realname", "$username", "$password", "$serialdev", "%cmd")
 
 TEMPLATE = textwrap.dedent(
     """
@@ -166,12 +184,15 @@ TEMPLATE = textwrap.dedent(
     our @EXPORT = qw({exports});
     our @EXPORT_OK = qw({export_ok});
 
-    sub import ($class) {{
+    sub import ($class, @) {{
         strict->import;
         warnings->import;
         my $caller = caller;
         no strict 'refs';
-        *{{"${{caller}}::$_"}} = \\&{{"${{class}}::$_"}} for (@EXPORT, @EXPORT_OK);
+        for (@EXPORT, @EXPORT_OK) {{
+            if (/^[\\$%]/) {{ (my $name = $_) =~ s/^[\\$%]//; *{{"${{caller}}::$name"}} = \\*{{"${{class}}::$name"}}; }}
+            else {{ *{{"${{caller}}::$_"}} = \\&{{"${{class}}::$_"}}; }}
+        }}
     {refresh}}}
 
     sub _rpc ($func, @args) {{
@@ -193,7 +214,19 @@ TESTAPI_REFRESH = """        $realname = _rpc('get_realname');
 
 def _subs(exports: tuple[str, ...], export_ok: tuple[str, ...], methods: tuple[str, ...] = ()) -> str:
     """Render one forwarding subroutine per exported name or distribution method."""
-    subs = [f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n" for name in [*exports, *export_ok]]
+    block_exports = {
+        "wait_screen_change",
+        "assert_screen_change",
+        "set_realname",
+        "set_username",
+        "set_password",
+        "set_serialdev",
+    }
+    subs = [
+        f"sub {name} (@args) {{ _rpc('{name}', @args) }}\n"
+        for name in [*exports, *export_ok]
+        if name not in block_exports
+    ]
     subs.extend(f"sub {name} ($self, @args) {{ _rpc('{name}', @args) }}\n" for name in methods)
     return "".join(subs)
 
@@ -204,10 +237,11 @@ def render(module: str) -> str:
         message = f"no forwarder for module {module}"
         raise ValueError(message)
     exports, export_ok = FORWARDER_MODULES[module]
+    export_variables = TESTAPI_EXPORT_VARIABLES if module == "testapi" else ()
     return TEMPLATE.format(
         module=module,
         variables=TESTAPI_VARIABLES if module == "testapi" else "",
-        exports=" ".join(exports),
+        exports=" ".join((*exports, *export_variables)),
         export_ok=" ".join(export_ok),
         refresh=TESTAPI_REFRESH if module == "testapi" else "",
         subs=_subs(exports, export_ok, MODULE_METHODS.get(module, ())) + MODULE_EXTRA.get(module, ""),

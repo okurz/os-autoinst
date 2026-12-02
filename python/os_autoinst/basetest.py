@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+import traceback
 from pathlib import Path
 
 from os_autoinst import core, log
@@ -471,6 +472,7 @@ class BaseTest:
         except Exception as err:  # ruff: ignore[blind-except]
             died = True
             error_message = str(err)
+            log.diag(traceback.format_exc())
             self.record_resultfile("Test", f"# Test died: {err}", result="fail")
             self.result_value = "fail"
 
