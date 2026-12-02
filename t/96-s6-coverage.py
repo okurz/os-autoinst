@@ -159,3 +159,27 @@ def test_backend_needle_search_edge_paths(monkeypatch):
     assert backend.assert_screen_deadline > 0
     backend.reload_needles({"variables": {"VERSION": "2"}})
     assert backend.variables["VERSION"] == "2"
+
+
+def test_backend_logs_no_match_progress(monkeypatch, tmp_path):
+    similarities = [0.4, 0.1]
+
+    class LowImage:
+        def search(self, *_args):
+            return types.SimpleNamespace(similarity=similarities.pop(0))
+
+    class TwoAreaNeedle(FakeNeedle):
+        area = (
+            {"type": "match", "xpos": 0, "ypos": 0, "width": 1, "height": 1, "margin": 0},
+            {"type": "match", "xpos": 1, "ypos": 1, "width": 1, "height": 1, "margin": 0},
+        )
+
+    backend = Backend({"CASEDIR": str(tmp_path)})
+    monkeypatch.setattr(backend, "last_image", LowImage())
+    backend.assert_screen_needles = [TwoAreaNeedle()]
+    backend.assert_screen_deadline = 10**12
+    messages = []
+    monkeypatch.setattr("os_autoinst.backend.base.log.diag", messages.append)
+    assert backend.check_asserted_screen() is None
+    assert messages[0].startswith("no match: ")
+    assert ", best candidate: fake (0.40)" in messages[0]

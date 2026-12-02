@@ -93,6 +93,7 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         self.assert_screen_last_check: object = None
         self.assert_screen_needles: list[object] = []
         self.assert_screen_tags: list[str] = []
+        self.assert_screen_best_candidate: dict[str, object] | None = None
         self.assert_screen_deadline = 0.0
         self.stall_detected = 0
         self.started = False
@@ -162,33 +163,54 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         return {"tags": self.assert_screen_tags}
 
     def _search_assert_screen_needles(self) -> dict[str, object] | None:
+        self.assert_screen_best_candidate = None
         if self.last_image is None:
             return None
+        best: tuple[float, object] | None = None
         for candidate in self.assert_screen_needles:
             if getattr(candidate, "unregistered", None):
                 continue
-            for area in getattr(candidate, "area", []):
-                if "ocr" in str(area.get("type", "")):
-                    continue
-                reference = candidate.get_image()
-                if reference is None:
-                    continue
-                roi = core.Rect(int(area["xpos"]), int(area["ypos"]), int(area["width"]), int(area["height"]))
-                match = self.last_image.search(reference, roi, int(area["margin"]))
-                if match is not None and match.similarity >= MIN_MATCH_SIMILARITY:
-                    needle_data = candidate.to_json()
-                    for needle_area in needle_data.get("area", []):
-                        needle_area.pop("img", None)
-                    return {
-                        "found": {
-                            "needle": needle_data,
-                            "area": [],
-                            "error": 0,
-                            "json": candidate.file,
-                        },
-                        "frame": self.video_frame_number,
-                    }
+            result = self._search_candidate(candidate)
+            if isinstance(result, dict):
+                return result
+            if result is not None and (best is None or result[0] > best[0]):
+                best = result
+        if best is not None:
+            self._record_best_candidate(best)
         return None
+
+    def _search_candidate(self, candidate: object) -> dict[str, object] | tuple[float, object] | None:
+        best: tuple[float, object] | None = None
+        for area in getattr(candidate, "area", []):
+            if "ocr" in str(area.get("type", "")):
+                continue
+            reference = candidate.get_image()
+            if reference is None:
+                continue
+            roi = core.Rect(int(area["xpos"]), int(area["ypos"]), int(area["width"]), int(area["height"]))
+            match = self.last_image.search(reference, roi, int(area["margin"]))
+            if match is None:
+                continue
+            if match.similarity >= MIN_MATCH_SIMILARITY:
+                needle_data = candidate.to_json()
+                for needle_area in needle_data.get("area", []):
+                    needle_area.pop("img", None)
+                return {
+                    "found": {
+                        "needle": needle_data,
+                        "area": [],
+                        "error": 0,
+                        "json": candidate.file,
+                    },
+                    "frame": self.video_frame_number,
+                }
+            if best is None or match.similarity > best[0]:
+                best = (float(match.similarity), candidate)
+        return best
+
+    def _record_best_candidate(self, best: tuple[float, object]) -> None:
+        name = getattr(best[1], "name", None) or pathlib.Path(str(getattr(best[1], "file", ""))).stem
+        self.assert_screen_best_candidate = {"name": str(name), "similarity": best[0]}
 
     def reload_needles(self, args: dict[str, object] | None = None) -> None:
         """Reload needles and apply the test distribution's version cleanup."""
@@ -208,9 +230,15 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
         if found is not None:
             self.assert_screen_last_check = None
             return found
-        if time.time() >= self.assert_screen_deadline:
+        remaining = self.assert_screen_deadline - time.time()
+        if remaining <= 0:
             self.assert_screen_last_check = None
             return {"timeout": 1, "failed_screens": []}
+        message = f"no match: {remaining - 0.05:.1f}s"
+        best = self.assert_screen_best_candidate
+        if best is not None:
+            message += f", best candidate: {best['name']} ({float(best['similarity']):.2f})"
+        log.diag(message)
         return None
 
     def handle_command(self, cmd: dict[str, object]) -> object:
