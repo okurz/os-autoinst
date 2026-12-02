@@ -150,6 +150,20 @@ subtest 'the driver keeps the pipe contract and stops the framework' => sub {
     combined_from { $driver->stop };
 };
 
+subtest 'stopping survives a framework that closed its pipe first' => sub {
+    my $quiet = Test::MockModule->new('backend::python_driver');
+    $quiet->redefine(diag => sub { });
+    my $mock = Test::MockModule->new('backend::python_driver');
+    $mock->redefine(_python_code => \&python_stub_code);
+    my $driver;
+    combined_from { $driver = backend::python_driver->new('null') };
+    my $dying = Test::MockModule->new('backend::python_driver');
+    $dying->redefine(stop_backend => sub { die "myjsonrpc: remote end terminated connection, stopping\n" });
+    my $survived = eval { $driver->stop; 1 };
+    ok $survived, 'stop survives a framework that closed its pipe' or diag $@;
+    ok !$driver->process->is_running, 'the framework process is terminated anyway';
+};
+
 subtest 'read_serial and do_extract_assets bridge to the child' => sub {
     my @calls;
     my $driver = bless {}, 'backend::python_driver';

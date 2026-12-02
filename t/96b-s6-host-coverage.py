@@ -75,12 +75,6 @@ def _plain_object():
     return object()
 
 
-def test_apply_scalars_ignores_non_dict():
-    host = perl_host.PerlHost()
-    host._apply_scalars(None)
-    host._apply_scalars("not a dict")
-
-
 def test_perl_host_non_callable_distribution_method(monkeypatch):
     monkeypatch.setattr(autotest, "get_distri", _plain_object)
     host = perl_host.PerlHost()

@@ -34,7 +34,7 @@ packages=(
     s4-svirt s4-generalhw s4-ipmi s4-s390x s4-spvm s4-pvm-hmc s4-vagrant s4-null s4-virt
     s4-vmware s4-s3270 s4-ssh s4-video-stream
     s4-vnc s4-virtio-terminal
-    s5 s6 s7
+    s5 s5-forwards s6 s7
 )
 
 usage() {
@@ -381,6 +381,13 @@ package_gates() {
                 t/92-perl-host.py t/93-lua-host.py t/94-native-import.py || return 1
             full_stack || return 1
             python_coverage t
+            ;;
+        s5-forwards)
+            style_gates || return 1
+            compile_gate || return 1
+            perl_tests "t/03-testapi.t t/08-autotest.t t/17-basetest.t t/05-distribution.t t/30-mmapi.t t/01-test_needle.t" || return 1
+            python_coverage_for "python/os_autoinst/perl_forwarders.py,python/os_autoinst/perl_host.py" \
+                t/92-perl-host.py t/77-forwards.py || return 1
             ;;
         s6)
             style_gates || return 1
