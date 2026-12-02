@@ -188,7 +188,8 @@ class Backend(AbstractBackend, CaptureBackend, ScreenshotBackend, SerialBackend,
             if reference is None:
                 continue
             roi = core.Rect(int(area["xpos"]), int(area["ypos"]), int(area["width"]), int(area["height"]))
-            match = self.last_image.search(reference, roi, int(area["margin"]))
+            screen_margin = max(int(getattr(self.last_image, "width", 0)), int(getattr(self.last_image, "height", 0)))
+            match = self.last_image.search(reference, roi, max(screen_margin, int(area["margin"])))
             if match is None:
                 continue
             if match.similarity >= MIN_MATCH_SIMILARITY:

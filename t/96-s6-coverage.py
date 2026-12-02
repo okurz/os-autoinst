@@ -183,3 +183,22 @@ def test_backend_logs_no_match_progress(monkeypatch, tmp_path):
     assert backend.check_asserted_screen() is None
     assert messages[0].startswith("no match: ")
     assert ", best candidate: fake (0.40)" in messages[0]
+
+
+def test_backend_searches_the_whole_screen(monkeypatch, tmp_path):
+    seen = {}
+
+    class Screen:
+        width = 1024
+        height = 768
+
+        def search(self, reference, roi, margin):
+            seen["margin"] = margin
+
+    backend = Backend({"CASEDIR": str(tmp_path)})
+    monkeypatch.setattr(backend, "last_image", Screen())
+    backend.assert_screen_needles = [FakeNeedle()]
+    backend.assert_screen_deadline = 10**12
+    monkeypatch.setattr("os_autoinst.backend.base.log.diag", lambda *_args: None)
+    assert backend.check_asserted_screen() is None
+    assert seen["margin"] >= 1024
