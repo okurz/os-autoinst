@@ -13,8 +13,8 @@ from os_autoinst import core
 if TYPE_CHECKING:
     from os_autoinst.needle import Needle
 
-SYM_REPLACERECT = "_Z17image_replacerectP5Imagellll"
-SYM_COPYRECT = "_Z14image_copyrectP5Imagellll"
+SYM_REPLACERECT = "tinycv_image_replacerect"
+SYM_COPYRECT = "tinycv_image_copyrect"
 
 _image_cache: dict[str, dict[str, object]] = {}
 _image_cache_tick = 0
