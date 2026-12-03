@@ -15,7 +15,7 @@ use Test::Output 'stderr_like';
 use File::Temp 'tempdir';
 use File::Basename;
 use File::Path 'make_path';
-use Cwd 'abs_path';
+use Cwd qw(abs_path getcwd);
 use Mojo::File qw(path);
 use Mojo::JSON qw(decode_json);
 use Cpanel::JSON::XS ();
@@ -253,6 +253,16 @@ subtest '_get_storage_stats' => sub {
     my ($total, $available) = bmwqemu::_get_storage_stats('.');
     like $total, qr/^\d+$/, 'returns numeric total storage';
     like $available, qr/^\d+$/, 'returns numeric available storage';
+};
+
+subtest 'load_vars without vars.json' => sub {
+    my $cwd = getcwd;
+    my $dir = tempdir(CLEANUP => 1);
+    chdir $dir;
+    my $result = bmwqemu::load_vars();
+    chdir $cwd;
+
+    is $result, 0, 'missing vars.json returns false';
 };
 
 done_testing;
