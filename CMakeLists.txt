@@ -17,6 +17,7 @@ set(PERL_FILES
     signalblocker.pm
     OpenQA/Benchmark/Stopwatch.pm
     OpenQA/Isotovideo/Interface.pm
+    OpenQA/Test/RunArgs.pm
 )
 set(MISC_FILES
     consoles/icewm.cfg
